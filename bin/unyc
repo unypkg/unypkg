@@ -30,12 +30,13 @@ else
     UNY_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 fi
 
+chroot_rc=0
 chroot /uny /usr/bin/env -i \
     HOME=/uny/root \
     TERM="$TERM" \
     PS1='uny | \u:\w\$ ' \
     PATH="$UNY_PATH" \
-    bash --login
+    bash --login || chroot_rc=$?
 
 cat <<EOF
 
@@ -47,6 +48,7 @@ Exited uny's chroot and unmounting virtual file systems
 
 EOF
 
-mountpoint -q /uny/dev/shm && umount /uny/dev/shm
-umount /uny/dev/pts
-umount /uny/{sys,proc,run,dev}
+mountpoint -q /uny/dev/shm && umount /uny/dev/shm || true
+umount /uny/dev/pts || true
+umount /uny/{sys,proc,run,dev} || true
+exit "$chroot_rc"
