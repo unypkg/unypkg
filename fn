@@ -29,6 +29,21 @@ function uny_auto_github_conf {
     git config --global advice.detachedHead false
 }
 
+function uny_ensure_test_repo {
+    local repo="$1"
+    if ! gh repo view "$repo" >/dev/null 2>&1; then
+        gh repo create "$repo" --public --description "Isolated sandbox releases for unypkg v2-test pipeline"
+    fi
+    # GitHub Releases require at least one commit on the default branch
+    if ! gh api "repos/${repo}/commits?per_page=1" >/dev/null 2>&1; then
+        local b64_readme
+        b64_readme="$(printf '# %s\n\nIsolated sandbox releases for unypkg v2-test pipeline.\n' "$repo" | base64 -w0)"
+        gh api -X PUT "repos/${repo}/contents/README.md" \
+            -f message="init: initialize sandbox release repository" \
+            -f content="$b64_readme" >/dev/null
+    fi
+}
+
 function uny_latest_pkg_dir {
     local name="$1"
     local dirs=(/uny/pkg/"$name"/*)
