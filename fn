@@ -44,6 +44,44 @@ function uny_ensure_test_repo {
     fi
 }
 
+# Resolve tested glibc, binutils, and gcc versions from LFS packages.ent
+# Usage: uny_resolve_lfs_toolchain [stable-lfs|trunk-lfs|pinned]
+function uny_resolve_lfs_toolchain {
+    local mode="${1:-${UNY_TOOLCHAIN_SOURCE:-stable-lfs}}"
+    if [[ "$mode" == "pinned" ]]; then
+        export LFS_REF="pinned"
+        export LFS_GLIBC_VER=""
+        export LFS_BINUTILS_VER=""
+        export LFS_GCC_VER=""
+        return 0
+    fi
+
+    local lfs_repo="https://git.linuxfromscratch.org/lfs.git"
+    local lfs_ref="trunk"
+    if [[ "$mode" == "stable-lfs" ]]; then
+        lfs_ref="$(git ls-remote --heads "$lfs_repo" | awk '{print $2}' | sed 's|^refs/heads/||' | grep -E '^[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+        [[ -z "$lfs_ref" ]] && lfs_ref="trunk"
+    fi
+
+    local tmp_lfs
+    tmp_lfs="$(mktemp -d)"
+    git clone --depth=1 --filter=blob:none --no-checkout -b "$lfs_ref" "$lfs_repo" "$tmp_lfs" >/dev/null 2>&1 || {
+        rm -rf "$tmp_lfs"
+        return 1
+    }
+    local entities
+    entities="$(git -C "$tmp_lfs" show HEAD:packages.ent 2>/dev/null || true)"
+    rm -rf "$tmp_lfs"
+
+    LFS_REF="$lfs_ref"
+    LFS_GLIBC_VER="$(printf '%s\n' "$entities" | sed -n 's/.*<!ENTITY glibc-version "\([^"]*\)">.*/\1/p' | head -n 1)"
+    LFS_BINUTILS_VER="$(printf '%s\n' "$entities" | sed -n 's/.*<!ENTITY binutils-version "\([^"]*\)">.*/\1/p' | head -n 1)"
+    LFS_GCC_VER="$(printf '%s\n' "$entities" | sed -n 's/.*<!ENTITY gcc-version "\([^"]*\)">.*/\1/p' | head -n 1)"
+    export LFS_REF LFS_GLIBC_VER LFS_BINUTILS_VER LFS_GCC_VER
+
+    echo "Resolved LFS ($LFS_REF): glibc=$LFS_GLIBC_VER binutils=$LFS_BINUTILS_VER gcc=$LFS_GCC_VER"
+}
+
 function uny_latest_pkg_dir {
     local name="$1"
     local dirs=(/uny/pkg/"$name"/*)
