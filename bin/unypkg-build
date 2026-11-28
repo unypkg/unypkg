@@ -13,7 +13,7 @@ fi
 
 recipe_file="${1:-}"
 if [[ -z "$recipe_file" || ! -f "$recipe_file" ]]; then
-    echo "Usage: uny-pkg-run <recipe-script.sh>" >&2
+    echo "Usage: unypkg-build <recipe-script.sh>" >&2
     exit 1
 fi
 
