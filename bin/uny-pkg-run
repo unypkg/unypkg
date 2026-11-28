@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC1091,SC2154
+set -euo pipefail
+
+# Centralized package build runner for unypkg/<pkg> recipes.
+# Recipe file (e.g. unypkg-<pkg>-build.sh or pkg.sh) defines:
+#   pkgname, pkggit (or pkg_fetch()), UNY_BDEPS=(...), and pkg_build()
+
+if [[ $EUID -gt 0 ]]; then
+    echo "Not root, exiting..." >&2
+    exit 1
+fi
+
+recipe_file="${1:-}"
+if [[ -z "$recipe_file" || ! -f "$recipe_file" ]]; then
+    echo "Usage: uny-pkg-run <recipe-script.sh>" >&2
+    exit 1
+fi
+
+unyp_dir="$(dirname "$(readlink -f "$0")")"
+unypkg_install_dir="$(cd "$unyp_dir/.." && pwd)"
+
+export UNY_TEST_MODE="${UNY_TEST_MODE:-yes}"
+export UNY_TEST_REPO="${UNY_TEST_REPO:-unypkg/base-test}"
+export UNY_ARCHIVE_FORMAT="${UNY_ARCHIVE_FORMAT:-zst}"
+export UNY_UNYPKG_REF="${UNY_UNYPKG_REF:-test}"
+
+if [[ -f UNY_AUTO_PAT ]]; then
+    UNY_AUTO_PAT="$(cat UNY_AUTO_PAT)"
+    export UNY_AUTO_PAT
+fi
+if [[ -f GH_TOKEN ]]; then
+    GH_TOKEN="$(cat GH_TOKEN)"
+    export GH_TOKEN
+fi
+
+source "$unypkg_install_dir/fn"
+uny_auto_github_conf
+uny_build_date
+
+# Source recipe metadata and hooks (pkgname, pkggit, UNY_BDEPS, pkg_fetch, pkg_build)
+declare -a UNY_BDEPS=()
+# shellcheck source=/dev/null
+source "$recipe_file"
+
+if [[ -n "${UNY_BDEPS[*]:-}" ]] && command -v unyp >/dev/null 2>&1; then
+    unyp install "${UNY_BDEPS[@]}"
+fi
+
+mkdir -pv /uny/sources
+cd /uny/sources
+
+if declare -F pkg_fetch >/dev/null 2>&1; then
+    pkg_fetch
+else
+    gitdepth="${gitdepth:---depth=1}"
+    tag_filter="${tag_filter:-v[0-9.]+$}"
+    # shellcheck disable=SC2086
+    latest_head="$(git ls-remote --refs --tags --sort="v:refname" $pkggit | grep -E "$tag_filter" | tail --lines=1)"
+    latest_ver="$(echo "$latest_head" | sed 's|.*/||; s|^v||')"
+    latest_commit_id="$(echo "$latest_head" | cut -f1)"
+    export latest_commit_id
+    version_details
+    echo "newer" >"release-$pkgname"
+    git_clone_source_repo
+    if declare -F pkg_prepare_source >/dev/null 2>&1; then
+        pkg_prepare_source
+    fi
+    archiving_source
+fi
+
+# Export recipe script path inside chroot and execute build inside unyc
+recipe_abs="$(readlink -f "$recipe_file")"
+mkdir -p /uny/uny/build
+cp -f "$recipe_abs" /uny/uny/build/active-recipe.sh
+cat >/uny/uny/build/active-env.sh <<EOF
+export pkgname="$pkgname"
+export UNY_BDEPS_STR="${UNY_BDEPS[*]:-}"
+EOF
+
+unyc <<'UNYEOF'
+set -vx
+source /uny/git/unypkg/fn
+source /uny/build/active-env.sh
+# shellcheck source=/dev/null
+source /uny/build/active-recipe.sh
+
+version_verbose_log_clean_unpack_cd
+# shellcheck disable=SC2086
+get_env_var_values ${UNY_BDEPS_STR}
+
+pkg_build
+
+dependencies_file_and_unset_vars
+cleanup_verbose_off_timing_end
+UNYEOF
+
+echo "Build finished for $pkgname ($latest_ver) under /uny/pkg/$pkgname/"
