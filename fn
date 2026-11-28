@@ -250,10 +250,12 @@ function uny_stage_build_deps {
     mkdir -p "$build_deps/include" "$build_deps/lib" "$build_deps/lib/pkgconfig" "$build_deps/share/pkgconfig"
 
     local -a bin_dirs=()
+    local -a staged_bdeps=()
     local dep dep_dir
     for dep in "${deps[@]}"; do
         dep_dir="$(uny_latest_pkg_dir "$dep" 2>/dev/null || true)"
         [[ -n "$dep_dir" && -d "$dep_dir" ]] || continue
+        staged_bdeps+=("unypkg/${dep}/$(basename "$dep_dir")")
 
         uny_link_dir_entries "$dep_dir/include" "$build_deps/include"
         if [[ -d "$dep_dir/lib" ]]; then
@@ -271,6 +273,11 @@ function uny_stage_build_deps {
             bin_dirs+=("$dep_dir/bin")
         fi
     done
+
+    : >"$build_root/bdep.tmp"
+    if [[ ${#staged_bdeps[@]} -gt 0 ]]; then
+        printf '%s\n' "${staged_bdeps[@]}" | sort -u >"$build_root/bdep.tmp"
+    fi
 
     # Add stage2 temporary standard headers if final gcc headers are not staged yet
     local c_inc=""
@@ -463,6 +470,21 @@ function uny_finalize_pkg {
     if [[ ${#rdep_pkgs[@]} -gt 0 ]]; then
         printf '%s\n' "${!rdep_pkgs[@]}" | sort -u >"$pkgdir/meta/rdep"
     fi
+
+    if [[ -f "/uny/build/$name/bdep.tmp" ]]; then
+        cp -f "/uny/build/$name/bdep.tmp" "$pkgdir/meta/bdep"
+    else
+        : >"$pkgdir/meta/bdep"
+    fi
+
+    : >"$pkgdir/meta/tchain"
+    local tc_pkg tc_ver
+    for tc_pkg in glibc binutils gcc linux-api-headers pkgconf; do
+        tc_ver="$(uny_latest_pkg_ver "$tc_pkg" 2>/dev/null || true)"
+        if [[ -n "$tc_ver" ]]; then
+            echo "unypkg/${tc_pkg}/${tc_ver}" >>"$pkgdir/meta/tchain"
+        fi
+    done
 
     echo "Packages required by unypkg/$name/$ver_rev:"
     cat "$pkgdir/meta/rdep"
