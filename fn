@@ -18,7 +18,7 @@ function uny_build_date {
     # new vdet date information
     uny_build_date_seconds_now="$(date +%s)"
     uny_build_date_now="$(date -d @"$uny_build_date_seconds_now" +"%Y-%m-%dT%H.%M.%SZ")"
-    uny_snapshot_ver="$(date -u -d @"$uny_build_date_seconds_now" +"%Y.%m").${GITHUB_RUN_NUMBER:-${GITHUB_RUN_ID:-0}}"
+    uny_snapshot_ver="$(date -u -d @"$uny_build_date_seconds_now" +"%Y.%m")-b${GITHUB_RUN_NUMBER:-${GITHUB_RUN_ID:-0}}"
     export uny_snapshot_ver
 }
 

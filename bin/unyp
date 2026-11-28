@@ -90,11 +90,11 @@ function system_install_packages {
     if [[ -L "$nux_link" ]]; then
         current_gen="$(basename "$(readlink "$nux_link")")"
         snapshot="${current_gen%-*}"
-        local_rev="${current_gen##*-}"
-        next_gen="${snapshot}-$((local_rev + 1))"
+        local_rev="${current_gen##*-l}"
+        next_gen="${snapshot}-l$((local_rev + 1))"
     else
         uny_build_date
-        next_gen="${uny_snapshot_ver}-0"
+        next_gen="${uny_snapshot_ver}-l0"
     fi
 
     mkdir -p /uny/ver
@@ -113,7 +113,7 @@ function unyp_sync_or_upgrade {
         uny_build_date
         snapshot="$uny_snapshot_ver"
     fi
-    local next_gen="${snapshot}-0"
+    local next_gen="${snapshot}-l0"
     uny_materialize_generation "$next_gen"
     echo "Switched /uny/nux -> /uny/ver/$next_gen"
 }
