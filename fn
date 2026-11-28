@@ -195,7 +195,12 @@ function unpack_cd {
     local dir_match
     dir_match="$(find . -maxdepth 1 -mindepth 1 -type d -name "${pkgname}-*" | sed 's|^\./||' | sort -u | head -n 1)"
     if [[ -z "$dir_match" ]]; then
-        tar --auto-compress -xf "$pkgname"*.tar.*
+        local -a archives=("${pkgname}"-*.tar.*)
+        if [[ ${#archives[@]} -eq 0 ]]; then
+            echo "ERROR: Missing source archive for $pkgname in $UNY/sources" >&2
+            exit 1
+        fi
+        tar --auto-compress -xf "${archives[0]}" || exit 1
         dir_match="$(find . -maxdepth 1 -mindepth 1 -type d -name "${pkgname}-*" | sed 's|^\./||' | sort -u | head -n 1)"
     fi
     cd "$dir_match" || exit 1
