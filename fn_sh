@@ -2,14 +2,13 @@
 # shellcheck disable=2034,2154
 
 update_unypkg() {
-    # Download or update the unypkg script
-    # shellcheck disable=SC2154
     echo "Updating the unypkg script."
-    cd "$unypkg_install_dir" || exit
-    wget -q https://github.com/unypkg/unypkg/archive/refs/heads/release.tar.gz -O- | tar xz
+    ref="${UNY_UNYPKG_REF:-release}"
+    cd "$unypkg_install_dir" || exit 1
+    wget -q "https://github.com/unypkg/unypkg/archive/refs/heads/${ref}.tar.gz" -O- | tar xz
     update_success="$?"
-    cp -a unypkg-release/* .
-    rm -rf unypkg-release
+    cp -a "unypkg-${ref}"/* .
+    rm -rf "unypkg-${ref}"
     chmod +x "$unypkg_install_dir"/bin/unyp "$unypkg_install_dir"/bin/unyc
     ln -sf "$unypkg_install_dir"/bin/unyp /bin/unyp
     ln -sf "$unypkg_install_dir"/bin/unyc /bin/unyc
@@ -22,65 +21,40 @@ update_unypkg() {
 }
 
 get_pkg_release_version_and_download_url() {
-    tags_page=$(wget -q -O- "https://github.com/unypkg/${pkg}/tags")
-    git_tags="$(echo "$tags_page" | grep -o '/unypkg/'"$pkg"'/releases/tag/[^"]*' | sed "s|/unypkg/$pkg/releases/tag/||" | sort -ur)"
-    while ! echo "$tags_page" | grep -q "There aren’t any releases here"; do
+    repo_ns="${UNY_PKG_REPO:-unypkg/${pkg}}"
+    tags_page=$(wget -q -O- "https://github.com/${repo_ns}/tags")
+    git_tags="$(echo "$tags_page" | grep -o "/${repo_ns}/releases/tag/[^\"]*" | sed "s|/${repo_ns}/releases/tag/||" | sort -ur)"
+    while ! echo "$tags_page" | grep -q "There aren’t any releases here" && [ -n "$git_tags" ]; do
         after_tag="$(echo "$git_tags" | tail -n1)"
-        tags_page=$(wget -q -O- "https://github.com/unypkg/${pkg}/tags?after=${after_tag}")
-        if echo "$tags_page" | grep -q '/unypkg/'"$pkg"'/releases/tag/[^"]*'; then
-            git_tags="$git_tags $(
-                echo
-                echo "$tags_page" | grep -o '/unypkg/'"$pkg"'/releases/tag/[^"]*' | sed "s|/unypkg/$pkg/releases/tag/||" | sort -ur
-            )"
+        tags_page=$(wget -q -O- "https://github.com/${repo_ns}/tags?after=${after_tag}")
+        if echo "$tags_page" | grep -q "/${repo_ns}/releases/tag/[^\"]*"; then
+            git_tags="$git_tags
+$(echo "$tags_page" | grep -o "/${repo_ns}/releases/tag/[^\"]*" | sed "s|/${repo_ns}/releases/tag/||" | sort -ur)"
+        else
+            break
         fi
     done
 
     pkg_version_releases="$(echo "$git_tags" | sort -uVr | grep "^$pkgveropt" | tr -d " ")"
-
-    if [ ! "$pkgrdeplist" = "" ]; then
-        relsdir="$(mktemp -d)"
-
-        for rel in $pkg_version_releases; do
-            wget -q https://github.com/unypkg/"$pkg"/releases/download/"$rel"/rdep -O "$relsdir"/"$rel"
-        done
-
-        for rdep in $pkgrdeplist; do
-            for relrdep in "$relsdir"/*; do
-                if grep -q "$rdep" "$relrdep"; then
-                    relmatch="${relmatch}${rdep} $(basename "$relrdep")
-"
-                fi
-            done
-        done
-
-        pkgrdeplist_count="$(echo "$pkgrdeplist" | wc -w)"
-        for release in $pkg_version_releases; do
-            if [ "$(echo "$relmatch" | grep -c "$release")" = "$pkgrdeplist_count" ]; then
-                rdep_releases="${rdep_releases}${release}
-"
-            fi
-        done
-
-        if [ "$rdep_releases" = "" ]; then
-            echo "No release with your specified run dependency (rdep) was found for package $pkg. Doing nothing."
-        else
-            pkg_version_releases="$rdep_releases"
-        fi
-        unset relmatch rdep_releases pkgrdeplist
-    fi
-
     pkg_release="$(echo "$pkg_version_releases" | sort -V | tail -n1 | tr -d "[:space:]")"
-    [ -z "$pkg_release" ] && echo "There is no release for the package $pkg with that version. Aborting." && return #exit
+    [ -z "$pkg_release" ] && echo "There is no release for the package $pkg with that version. Aborting." && return 1
     pkgver="$(echo "$pkg_release" | sed "s|-.*$||")"
-    download_url="https://github.com/unypkg/$pkg/releases/download/$pkg_release"
+    download_url="https://github.com/${repo_ns}/releases/download/$pkg_release"
 }
 
 download_and_install() {
     echo "${print_indent}$pkg $pkg_release"
     echo "${print_indent}  Downloading and installing..."
-    [ -n "$pkgdet1" ] && pkgsdir="/$pkgdet1"
-    [ -n "$pkgdet2" ] && pkgnode="/$pkgdet2"
-    [ -n "$pkgdet3" ] && pkgnode="/$pkgdet2/$pkgdet3"
-    wget -q "$download_url/unypkg-$pkg.tar.xz" -O- | tar xJ -C /uny/pkg "$pkg"/"$pkgver""$pkgsdir""$pkgnode" "$pkg"/"$pkgver"/.uny 2>/dev/null
-    [ ! -d /uny/pkg/"$pkg"/"$pkgver" ] && echo "Package installation failed."
+    tmp_dir="/uny/pkg/${pkg}/.tmp-$$"
+    mkdir -p "$tmp_dir"
+    wget -q "$download_url/unypkg-$pkg.tar.xz" -O- | tar xJ -C "$tmp_dir" 2>/dev/null
+    if [ -d "$tmp_dir/$pkg/$pkgver" ]; then
+        mkdir -p "/uny/pkg/$pkg"
+        mv -Tf "$tmp_dir/$pkg/$pkgver" "/uny/pkg/$pkg/$pkgver"
+        rm -rf "$tmp_dir"
+    else
+        rm -rf "$tmp_dir"
+        echo "Package installation failed."
+        return 1
+    fi
 }

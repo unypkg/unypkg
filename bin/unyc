@@ -10,11 +10,11 @@ Mounting virtual file systems and entering uny's chroot
 #######################################################
 
 EOF
-mount --bind /dev /uny/dev         #>/dev/null
-mount --bind /dev/pts /uny/dev/pts #>/dev/null
-mount -t proc proc /uny/proc       #>/dev/null
-mount -t sysfs sysfs /uny/sys      #>/dev/null
-mount -t tmpfs tmpfs /uny/run      #>/dev/null
+mount --bind /dev /uny/dev
+mount --bind /dev/pts /uny/dev/pts
+mount -t proc proc /uny/proc
+mount -t sysfs sysfs /uny/sys
+mount -t tmpfs tmpfs /uny/run
 
 if [ -h /uny/dev/shm ]; then
     mkdir -pv /uny/"$(readlink /uny/dev/shm)"
@@ -22,7 +22,13 @@ else
     mount -t tmpfs -o nosuid,nodev tmpfs /uny/dev/shm
 fi
 
-UNY_PATH="$(cat /uny/uny/paths/bin):$(cat /uny/uny/paths/sbin):/usr/bin:/usr/sbin"
+if [ -L /uny/nux ] && [ -d /uny/nux/bin ]; then
+    UNY_PATH="/uny/nux/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+elif [ -f /uny/uny/paths/bin ]; then
+    UNY_PATH="$(cat /uny/uny/paths/bin):$(cat /uny/uny/paths/sbin 2>/dev/null || true):/usr/bin:/usr/sbin"
+else
+    UNY_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+fi
 
 chroot /uny /usr/bin/env -i \
     HOME=/uny/root \

@@ -18,29 +18,47 @@ function uny_build_date {
     # new vdet date information
     uny_build_date_seconds_now="$(date +%s)"
     uny_build_date_now="$(date -d @"$uny_build_date_seconds_now" +"%Y-%m-%dT%H.%M.%SZ")"
+    uny_snapshot_ver="$(date -u -d @"$uny_build_date_seconds_now" +"%Y.%m").${GITHUB_RUN_NUMBER:-${GITHUB_RUN_ID:-0}}"
+    export uny_snapshot_ver
 }
 
 function uny_auto_github_conf {
     ### Setup Git and GitHub in GitHub Actions
     git config --global user.name "uny-auto"
     git config --global user.email "uny-auto@unyqly.com"
-    #git config --global credential.helper cache
     git config --global advice.detachedHead false
-
-    #    git credential approve <<EOF
-    #protocol=https
-    #url=https://github.com
-    #username=uny-auto
-    #password="$UNY_AUTO_PAT"
-    #EOF
 }
 
-#############################################################################################################################
-### In chroot functions
+function uny_latest_pkg_dir {
+    local name="$1"
+    local dirs=(/uny/pkg/"$name"/*)
+    if [[ ${#dirs[@]} -eq 0 ]]; then
+        return 1
+    fi
+    printf '%s\n' "${dirs[@]}" | sort -V | tail -n 1
+}
+
+function uny_latest_pkg_ver {
+    local dir
+    dir="$(uny_latest_pkg_dir "$1")" || return 1
+    basename "$dir"
+}
+
+function uny_glibc_ld {
+    local glibc_dir
+    glibc_dir="$(uny_latest_pkg_dir glibc)" || return 1
+    local ld_path="${glibc_dir}/lib/ld-linux-x86-64.so.2"
+    if [[ -e "$ld_path" ]]; then
+        printf '%s\n' "$ld_path"
+    fi
+}
 
 #############################################################################################################################
 ### Stage 1 download functions
 function check_for_repo_and_create {
+    if [[ "${UNY_TEST_MODE:-no}" == "yes" || "${UNY_CREATE_REPOS:-no}" != "yes" ]]; then
+        return 0
+    fi
     # Create repo if it doesn't exist
     if [[ $(wget -q --server-response https://github.com/unypkg/"$pkgname" 2>&1 | grep HTTP | sed -e "s|[[:space:]]*HTTP/[0-9.]*[[:space:]]||" -e "s|[[:space:]]OK||") != 200 ]]; then
         [[ ! -d unygit ]] && mkdir -v unygit && git -C unygit clone https://github.com/unypkg/pkg-repo-template.git
@@ -67,15 +85,22 @@ function git_clone_source_repo {
 }
 
 function check_if_newer_version {
+    if [[ "${UNY_TEST_MODE:-no}" == "yes" || "${UNY_CHECK_NEWER:-yes}" == "no" ]]; then
+        echo "newer" >release-"$pkgname"
+        return 0
+    fi
     # Download last vdet file
-    curl -LO https://github.com/unypkg/"$pkgname"/releases/latest/download/vdet
-    old_commit_id="$(sed '2q;d' vdet)"
-    uny_build_date_seconds_old="$(sed '4q;d' vdet)"
+    curl -LsO https://github.com/unypkg/"$pkgname"/releases/latest/download/vdet || true
+    if [[ -f vdet ]]; then
+        old_commit_id="$(sed '2q;d' vdet)"
+        uny_build_date_seconds_old="$(sed '4q;d' vdet)"
+    else
+        old_commit_id=""
+        uny_build_date_seconds_old=0
+    fi
     [[ $latest_commit_id == "" ]] && latest_commit_id="$latest_ver"
 
-    # pkg will be built, if commit id is different and newer.
-    # Before a pkg is built the existence of a build-"$pkgname" file is checked
-    if [[ "$latest_commit_id" != "$old_commit_id" && "$uny_build_date_seconds_now" -gt "$uny_build_date_seconds_old" ]]; then
+    if [[ "$latest_commit_id" != "$old_commit_id" && "$uny_build_date_seconds_now" -gt "${uny_build_date_seconds_old:-0}" ]]; then
         echo "newer" >release-"$pkgname"
     fi
 }
@@ -95,7 +120,11 @@ function archiving_source {
     [[ -z $keep_git_dir ]] && rm -rf "$pkg_git_repo_dir"/.git "$pkg_git_repo_dir"/.git*
     [[ -d "$pkgname-$latest_ver" ]] && rm -rf "$pkgname-$latest_ver"
     mv -v "$pkg_git_repo_dir" "$pkgname-$latest_ver"
-    XZ_OPT="--threads=0" tar -cJpf "$pkgname-$latest_ver".tar.xz "$pkgname-$latest_ver"
+    if [[ "${UNY_ARCHIVE_FORMAT:-xz}" == "zst" ]]; then
+        tar --zstd -cf "$pkgname-$latest_ver".tar.zst "$pkgname-$latest_ver"
+    else
+        XZ_OPT="--threads=0" tar -cJpf "$pkgname-$latest_ver".tar.xz "$pkgname-$latest_ver"
+    fi
     pkg_git_repo_dir=""
 }
 
@@ -109,18 +138,288 @@ function repo_clone_version_archive {
 #############################################################################################################################
 ### Stage 1 chroot build functions
 function unpack_cd {
-    cd "$UNY"/sources/ || exit
-    [[ ! -d $(echo $pkgname* | grep -Eo "$pkgname-[^0-9]*(([0-9]+\.)*[0-9]+)" | sort -u) ]] && tar xf "$pkgname"*.tar.*
-    cd "$(echo $pkgname* | grep -Eo "$pkgname-[^0-9]*(([0-9]+\.)*[0-9]+)" | sort -u)" || exit
+    cd "$UNY"/sources/ || exit 1
+    local dir_match
+    dir_match="$(find . -maxdepth 1 -mindepth 1 -type d -name "${pkgname}-*" | sed 's|^\./||' | sort -u | head -n 1)"
+    if [[ -z "$dir_match" ]]; then
+        tar --auto-compress -xf "$pkgname"*.tar.*
+        dir_match="$(find . -maxdepth 1 -mindepth 1 -type d -name "${pkgname}-*" | sed 's|^\./||' | sort -u | head -n 1)"
+    fi
+    cd "$dir_match" || exit 1
 }
 
 function cleanup {
-    cd "$UNY"/sources/ || exit
-    rm -rf "$(echo $pkgname* | grep -Eo "$pkgname-[^0-9]*(([0-9]+\.)*[0-9]+)" | sort -u)"
+    cd "$UNY"/sources/ || exit 1
+    find . -maxdepth 1 -mindepth 1 -type d -name "${pkgname}-*" -exec rm -rf {} +
 }
 
 #############################################################################################################################
-### Stage 2 and Build Scripts chroot build functions
+### v2 Build Isolation & Deterministic Linking Functions
+
+function uny_link_dir_entries {
+    local src_dir="$1"
+    local dst_dir="$2"
+    [[ -d "$src_dir" ]] || return 0
+    mkdir -p "$dst_dir"
+    local item base
+    for item in "$src_dir"/*; do
+        [[ -e "$item" || -L "$item" ]] || continue
+        base="$(basename "$item")"
+        ln -sfn "$item" "$dst_dir/$base"
+    done
+}
+
+# Stage only declared build dependencies into /uny/build/<pkgname>/deps
+# Usage: uny_stage_build_deps <pkgname> [dep1 dep2 ...]
+# If no deps are given, stages only glibc and gcc (when installed).
+# Passing "@all" stages every installed package (transitional fallback).
+function uny_stage_build_deps {
+    local name="${1:-$pkgname}"
+    shift || true
+
+    local -a deps=("$@")
+    if [[ ${#deps[@]} -eq 0 ]]; then
+        [[ -d /uny/pkg/glibc ]] && deps+=("glibc")
+        [[ -d /uny/pkg/gcc ]] && deps+=("gcc")
+    elif [[ "${deps[0]}" == "@all" ]]; then
+        deps=()
+        local p
+        for p in /uny/pkg/*; do
+            [[ -d "$p" ]] || continue
+            [[ "$(basename "$p")" == "$name" ]] && continue
+            deps+=("$(basename "$p")")
+        done
+    fi
+
+    local build_root="/uny/build/$name"
+    local build_deps="$build_root/deps"
+    rm -rf "$build_root"
+    mkdir -p "$build_deps/include" "$build_deps/lib" "$build_deps/lib/pkgconfig" "$build_deps/share/pkgconfig"
+
+    local -a bin_dirs=()
+    local dep dep_dir
+    for dep in "${deps[@]}"; do
+        dep_dir="$(uny_latest_pkg_dir "$dep" 2>/dev/null || true)"
+        [[ -n "$dep_dir" && -d "$dep_dir" ]] || continue
+
+        uny_link_dir_entries "$dep_dir/include" "$build_deps/include"
+        if [[ -d "$dep_dir/lib" ]]; then
+            for item in "$dep_dir/lib"/*; do
+                [[ -e "$item" || -L "$item" ]] || continue
+                local b
+                b="$(basename "$item")"
+                [[ "$b" == "pkgconfig" ]] && continue
+                ln -sfn "$item" "$build_deps/lib/$b"
+            done
+        fi
+        uny_link_dir_entries "$dep_dir/lib/pkgconfig" "$build_deps/lib/pkgconfig"
+        uny_link_dir_entries "$dep_dir/share/pkgconfig" "$build_deps/share/pkgconfig"
+        if [[ -d "$dep_dir/bin" ]]; then
+            bin_dirs+=("$dep_dir/bin")
+        fi
+    done
+
+    # Add stage2 temporary standard headers if final gcc headers are not staged yet
+    local c_inc=""
+    local cplus_inc=""
+    if [[ -f /uny/paths/include-c-base && ! -d "$build_deps/include/c++" ]]; then
+        c_inc="$(cat /uny/paths/include-c-base)"
+        cplus_inc="$(cat /uny/paths/include-cplus-base 2>/dev/null || true)"
+    fi
+
+    export build_deps
+    export CPATH="$build_deps/include${c_inc:+:$c_inc}"
+    export C_INCLUDE_PATH="$CPATH"
+    export CPLUS_INCLUDE_PATH="${cplus_inc:+$cplus_inc:}$CPATH"
+    export LIBRARY_PATH="$build_deps/lib"
+    export CMAKE_PREFIX_PATH="$build_deps"
+    export PKG_CONFIG_PATH="$build_deps/share/pkgconfig:$build_deps/lib/pkgconfig"
+    export PKG_CONFIG_LIBDIR="$PKG_CONFIG_PATH"
+    export CFLAGS="-O2"
+    export CXXFLAGS="$CFLAGS"
+
+    unset LD_LIBRARY_PATH
+    unset LD_RUN_PATH
+
+    local glibc_ld
+    glibc_ld="$(uny_glibc_ld 2>/dev/null || true)"
+    if [[ -n "$glibc_ld" ]]; then
+        export ldflags="-Wl,-rpath=\$ORIGIN/../dep:\$ORIGIN -Wl,--dynamic-linker=${glibc_ld}"
+    else
+        export ldflags="-Wl,-rpath=\$ORIGIN/../dep:\$ORIGIN"
+    fi
+    export LDFLAGS="$ldflags"
+
+    # Build PATH from declared deps + core system tools if active
+    local new_path=""
+    local bdir
+    for bdir in "${bin_dirs[@]}"; do
+        new_path="${new_path:+$new_path:}$bdir"
+    done
+    if [[ -L /uny/nux && -d /uny/nux/bin ]]; then
+        new_path="${new_path:+$new_path:}/uny/nux/bin"
+    elif [[ -f /uny/paths/bin ]]; then
+        new_path="${new_path:+$new_path:}$(cat /uny/paths/bin)"
+    fi
+    export PATH="${new_path:+$new_path:}/usr/bin:/bin:/usr/sbin:/sbin"
+}
+
+function uny_consolidate_sbin {
+    local pkgdir="$1"
+    if [[ -d "$pkgdir/sbin" && ! -L "$pkgdir/sbin" ]]; then
+        mkdir -p "$pkgdir/bin"
+        local entry base
+        for entry in "$pkgdir/sbin"/*; do
+            [[ -e "$entry" || -L "$entry" ]] || continue
+            base="$(basename "$entry")"
+            if [[ ! -e "$pkgdir/bin/$base" && ! -L "$pkgdir/bin/$base" ]]; then
+                mv -f "$entry" "$pkgdir/bin/$base"
+            else
+                rm -f "$entry"
+            fi
+        done
+        rmdir "$pkgdir/sbin" 2>/dev/null || rm -rf "$pkgdir/sbin"
+    fi
+}
+
+function uny_is_elf {
+    local f="$1"
+    [[ ! -L "$f" && -f "$f" ]] || return 1
+    local magic
+    magic="$(od -An -N4 -tx1 "$f" 2>/dev/null | tr -d ' \n')"
+    [[ "$magic" == "7f454c46" ]]
+}
+
+function uny_relative_dep_rpath {
+    local pkgdir="$1"
+    local elffile="$2"
+    local rel="${elffile#"$pkgdir/"}"
+    local dirpart
+    dirpart="$(dirname "$rel")"
+    if [[ "$dirpart" == "." ]]; then
+        # shellcheck disable=SC2016
+        printf '$ORIGIN/dep\n'
+        return
+    fi
+    local depth=1
+    local slash_only="${dirpart//[^\/]/}"
+    depth=$((depth + ${#slash_only}))
+    local prefix=""
+    local i
+    for ((i = 0; i < depth; i++)); do
+        prefix="../${prefix}"
+    done
+    # shellcheck disable=SC2016
+    printf '$ORIGIN/%sdep:$ORIGIN\n' "$prefix"
+}
+
+# Finalize a built package in /uny/pkg/<pkgname>/<pkgver_rev>:
+# - Consolidate sbin -> bin
+# - Strip unneeded symbols from ELFs
+# - Populate dep/ symlinks from $build_deps/lib (or /uny/pkg) for all DT_NEEDED libs
+# - Normalize nested ELF RPATHs if patchelf is installed
+# - Write meta/rdep and clean /uny/build/<pkgname>
+function uny_finalize_pkg {
+    local name="${1:-$pkgname}"
+    local ver_rev="${2:-$pkgver}"
+    local pkgdir="/uny/pkg/$name/$ver_rev"
+    local build_deps="/uny/build/$name/deps"
+
+    [[ -d "$pkgdir" ]] || return 1
+
+    uny_consolidate_sbin "$pkgdir"
+    mkdir -p "$pkgdir/dep" "$pkgdir/meta"
+
+    local -A needed_sonames=()
+    local f soname
+
+    while IFS= read -r -d '' f; do
+        uny_is_elf "$f" || continue
+
+        # Strip debug symbols safely
+        strip --strip-unneeded "$f" 2>/dev/null || true
+
+        # Normalize RPATH for nested ELFs (>1 subdir below pkgdir) if patchelf is available
+        if command -v patchelf >/dev/null 2>&1; then
+            local target_rpath
+            target_rpath="$(uny_relative_dep_rpath "$pkgdir" "$f")"
+            # shellcheck disable=SC2016
+            if [[ "$target_rpath" != '$ORIGIN/../dep:$ORIGIN' ]]; then
+                patchelf --set-rpath "$target_rpath" "$f" 2>/dev/null || true
+            fi
+        fi
+
+        # Collect direct DT_NEEDED sonames
+        if command -v readelf >/dev/null 2>&1; then
+            while IFS= read -r soname; do
+                [[ -n "$soname" ]] && needed_sonames["$soname"]=1
+            done < <(readelf -d "$f" 2>/dev/null | sed -n 's/.*(NEEDED).*Shared library: \[\(.*\)\].*/\1/p')
+        fi
+    done < <(find "$pkgdir" -path "$pkgdir/dep" -prune -o -path "$pkgdir/meta" -prune -o -type f -print0)
+
+    local -A rdep_pkgs=()
+    local resolved dep_pkg_ver
+    for soname in "${!needed_sonames[@]}"; do
+        # Dynamic linker is referenced via PT_INTERP
+        [[ "$soname" == ld-linux* ]] && continue
+        # Skip libraries provided by this package itself
+        if [[ -e "$pkgdir/lib/$soname" || -L "$pkgdir/lib/$soname" ]]; then
+            continue
+        fi
+
+        resolved=""
+        if [[ -e "$build_deps/lib/$soname" || -L "$build_deps/lib/$soname" ]]; then
+            resolved="$(readlink -f "$build_deps/lib/$soname" 2>/dev/null || true)"
+        fi
+        # Fallback: check glibc/gcc if not explicitly staged
+        if [[ -z "$resolved" || ! -e "$resolved" ]]; then
+            local candidate
+            for fallback_pkg in glibc gcc; do
+                candidate="$(uny_latest_pkg_dir "$fallback_pkg" 2>/dev/null || true)"
+                if [[ -n "$candidate" && -e "$candidate/lib/$soname" ]]; then
+                    resolved="$(readlink -f "$candidate/lib/$soname" 2>/dev/null || true)"
+                    break
+                fi
+            done
+        fi
+
+        if [[ -n "$resolved" && -e "$resolved" ]]; then
+            ln -sfn "$resolved" "$pkgdir/dep/$soname"
+            if [[ "$resolved" == /uny/pkg/* ]]; then
+                dep_pkg_ver="${resolved#/uny/pkg/}"
+                dep_pkg_ver="$(printf '%s\n' "$dep_pkg_ver" | cut -d/ -f1,2)"
+                if [[ "$dep_pkg_ver" != "$name/$ver_rev" ]]; then
+                    rdep_pkgs["unypkg/$dep_pkg_ver"]=1
+                fi
+            fi
+        fi
+    done
+
+    # Also record manual_deps if specified
+    if [[ -n "${manual_deps[*]:-}" ]]; then
+        local mandep mandep_ver
+        for mandep in "${manual_deps[@]}"; do
+            mandep_ver="$(uny_latest_pkg_ver "$mandep" 2>/dev/null || true)"
+            if [[ -n "$mandep_ver" ]]; then
+                rdep_pkgs["unypkg/$mandep/$mandep_ver"]=1
+            fi
+        done
+    fi
+
+    : >"$pkgdir/meta/rdep"
+    if [[ ${#rdep_pkgs[@]} -gt 0 ]]; then
+        printf '%s\n' "${!rdep_pkgs[@]}" | sort -u >"$pkgdir/meta/rdep"
+    fi
+
+    echo "Packages required by unypkg/$name/$ver_rev:"
+    cat "$pkgdir/meta/rdep"
+
+    rm -rf "/uny/build/$name"
+    unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH LD_RUN_PATH LD_LIBRARY_PATH LDFLAGS ldflags CFLAGS CXXFLAGS CMAKE_PREFIX_PATH PKG_CONFIG_PATH PKG_CONFIG_LIBDIR manual_deps
+}
+
+#############################################################################################################################
+### Stage 2 and Build Scripts chroot build functions (v2 + legacy compat)
 
 function get_pkgconfig_paths {
     [[ -n "$PKG_CONFIG_PATH" ]] && unset PKG_CONFIG_PATH
@@ -138,25 +437,28 @@ function get_pkgconfig_paths {
 
 function uny_env_paths {
     set +vx
-    if [[ -f /uny/paths/bin ]]; then
-        PATH="$(cat /uny/paths/bin):$(cat /uny/paths/sbin):/usr/bin:/usr/sbin"
+    if [[ -L /uny/nux && -d /uny/nux/bin ]]; then
+        export PATH="/uny/nux/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    elif [[ -f /uny/paths/bin ]]; then
+        PATH="$(cat /uny/paths/bin):$(cat /uny/paths/sbin 2>/dev/null || true):/usr/bin:/usr/sbin"
         export PATH
-
-        glib_path=(/uny/pkg/glibc/*)
-        export LOCPATH="${glib_path[0]}/lib/locale"
-        export I18NPATH="${glib_path[0]}/share/i18n"
     fi
-    get_pkgconfig_paths
-    echo "PATH is:"
-    echo "$PATH"
-    echo "PKG_CONFIG_PATH and PKG_CONFIG_LIBDIR are:"
-    echo "$PKG_CONFIG_PATH"
+    local glib_dir
+    glib_dir="$(uny_latest_pkg_dir glibc 2>/dev/null || true)"
+    if [[ -n "$glib_dir" ]]; then
+        export LOCPATH="${glib_dir}/lib/locale"
+        export I18NPATH="${glib_dir}/share/i18n"
+    fi
     set -vx
 }
 
 function add_to_paths_files {
+    mkdir -p /uny/paths
     for usrpath in /uny/pkg/"$pkgname"/"$pkgver"/*; do
         pathtype=$(basename "$usrpath")
+        case "$pathtype" in
+        dep | meta | vdet | rdep | .uny) continue ;;
+        esac
         [[ ! -f /uny/paths/$pathtype ]] && touch /uny/paths/"$pathtype"
         if grep -q "/$pkgname/[^/:]*" /uny/paths/"$pathtype"; then
             sed "s+/$pkgname/[^/:]*+/$pkgname/$pkgver+" -i /uny/paths/"$pathtype"
@@ -165,7 +467,6 @@ function add_to_paths_files {
             echo -n "$delim/uny/pkg/$pkgname/$pkgver/$pathtype" >>/uny/paths/"$pathtype"
         fi
     done
-    # shellcheck source=/dev/null
     uny_env_paths
 }
 
@@ -173,143 +474,78 @@ function remove_from_paths_files {
     if [[ -d /uny/pkg/$pkgname/$pkgver ]]; then
         for usrpath in /uny/pkg/"$pkgname"/"$pkgver"/*; do
             case "$(basename "$usrpath")" in
-            vdet | rdep) continue ;;
+            dep | meta | vdet | rdep | .uny) continue ;;
             esac
-
             pathtype=$(basename "$usrpath")
-            if grep -q "/$pkgname/[^/:]*" /uny/paths/"$pathtype"; then
+            if [[ -f /uny/paths/$pathtype ]] && grep -q "/$pkgname/[^/:]*" /uny/paths/"$pathtype"; then
                 sed -z -e "s|:.[^:]*$pkgname/[^:]*||" -e "s/\n//g" -i /uny/paths/"$pathtype"
             fi
         done
-        # shellcheck source=/dev/null
         uny_env_paths
     fi
-}
-
-function disable_packages {
-    packages=("$@")
-    for pkgopt in "${packages[@]}"; do
-        if [[ $pkgopt == *'/'* ]]; then
-            pkg="$(echo "$pkgopt" | cut --field=1 --delimiter="/")"
-            pkgver="$(echo "$pkgopt" | cut --field=2 --delimiter="/")"
-            if [[ -d /uny/pkg/$pkg/$pkgver ]]; then
-                pkgname="$pkg"
-                pkgconfig_dir=(/uny/pkg/"$pkg"/"$pkgver"/*/pkgconfig)
-                if [[ -d ${pkgconfig_dir[0]} ]]; then
-                    mv -v ${pkgconfig_dir[0]} ${pkgconfig_dir[0]}_disabled
-                fi
-                remove_from_paths_files
-                echo "Package $pkg/$pkgver disabled."
-            else
-                echo "No package $pkg with version $pkgver on this system."
-                exit
-            fi
-        else
-            echo "Please specify packge to be disabled as package/version e.g. openssl/3.3.0"
-            exit
-        fi
-    done
 }
 
 function version_verbose_log_clean_unpack_cd {
     SECONDS=0
     shopt -s nocaseglob
-    pkgver="$(echo /sources/$pkgname*.tar* | sed -e "s|^.*$pkgname-||" -e "s|.tar\..*||")"
-    [[ ! -d /uny/build/logs ]] && mkdir /uny/build/logs
+    local src_match
+    src_match="$(echo /sources/"$pkgname"-*.tar* | awk '{print $1}')"
+    local upstream_ver
+    upstream_ver="$(echo "$src_match" | sed -e "s|^.*/$pkgname-||" -e "s|\.tar\..*||")"
+    if [[ "${UNY_PKG_REV:-}" != "" ]]; then
+        pkgver="${upstream_ver}-${UNY_PKG_REV}"
+    elif [[ "$upstream_ver" == *-[0-9]* ]]; then
+        pkgver="$upstream_ver"
+    else
+        pkgver="${upstream_ver}-1"
+    fi
+
+    [[ ! -d /uny/build/logs ]] && mkdir -p /uny/build/logs
     LOG_FILE=/uny/build/logs/"$pkgname-$pkgver"-unypkg-build-$(date -u +"%Y-%m-%dT%H.%M.%SZ").log
     exec 3>&1 4>&2
     trap 'exec 2>&4 1>&3' 0 1 2 3 15
     exec > >(tee "$LOG_FILE") 2>&1
     set -vx
-    # shellcheck disable=SC2269
-    pkgname="$pkgname"
-    # shellcheck disable=SC2269
-    pkgver="$pkgver"
 
     remove_from_paths_files
     if [[ ! $dont_clean == yes ]]; then
         rm -rf /uny/pkg/"$pkgname"/"$pkgver"
-        rm -rf /sources/"$pkgname"*"$pkgver"
+        rm -rf /sources/"$pkgname"*"$upstream_ver"
     fi
-    cd /sources || exit
-    tar xf "$pkgname"*.tar.*
-    cd "$pkgname"-"$pkgver" || exit
+    cd /sources || exit 1
+    tar --auto-compress -xf "$src_match"
+    cd "$pkgname"-"$upstream_ver" || exit 1
 }
 
 function get_env_var_values {
-    set +vx
-    libpath="$(cat /uny/paths/lib):/uny/pkg/$pkgname/$pkgver/lib"
-    ldflags="-Wl,-rpath=$libpath -Wl,--dynamic-linker=$(grep -o "^.*glibc/[^:]*" /uny/paths/lib)/ld-linux-x86-64.so.2" # Used at runtime
-    export LDFLAGS="$ldflags"                                                                                          # Used during linking
-    export LIBRARY_PATH="$libpath"                                                                                     # Used during linking
-    export LD_LIBRARY_PATH="$libpath"                                                                                  # Used during linking
-    export LD_RUN_PATH="$libpath"                                                                                      # Used at runtime
-    export CFLAGS="-O2"
-    export CXXFLAGS="${CFLAGS}"
-    CMAKE_PREFIX_PATH="${libpath//\/lib/}"
-    export CMAKE_PREFIX_PATH
-    get_pkgconfig_paths
-    echo "CMAKE_PREFIX_PATH and basis for LIBRARY_PATH is:"
-    echo "$CMAKE_PREFIX_PATH"
-    echo "PKG_CONFIG_PATH and PKG_CONFIG_LIBDIR are:"
-    echo "$PKG_CONFIG_PATH"
-    set -vx
+    uny_stage_build_deps "$pkgname" "$@"
 }
 
 function get_include_paths_temp {
     set +vx
-    C_INCLUDE_PATH="$(cat /uny/paths/include-c-base):$(cat /uny/paths/include)"
-    export C_INCLUDE_PATH
-    CPLUS_INCLUDE_PATH="$(cat /uny/paths/include-cplus-base):$(cat /uny/paths/include)"
-    export CPLUS_INCLUDE_PATH
-    echo "C_INCLUDE_PATH is:"
-    echo "$C_INCLUDE_PATH"
-    echo "CPLUS_INCLUDE_PATH is:"
-    echo "$CPLUS_INCLUDE_PATH"
+    if [[ -f /uny/paths/include-c-base ]]; then
+        local c_inc cplus_inc
+        c_inc="$(cat /uny/paths/include-c-base)"
+        cplus_inc="$(cat /uny/paths/include-cplus-base)"
+        export CPATH="${CPATH:+$CPATH:}$c_inc"
+        export C_INCLUDE_PATH="${C_INCLUDE_PATH:+$C_INCLUDE_PATH:}$c_inc"
+        export CPLUS_INCLUDE_PATH="${cplus_inc}:${CPLUS_INCLUDE_PATH:-$CPATH}"
+    fi
     set -vx
 }
 
 function get_include_paths {
     set +vx
-    C_INCLUDE_PATH="$(cat /uny/paths/include)"
-    export C_INCLUDE_PATH
-    CPLUS_INCLUDE_PATH="$(cat /uny/paths/include-cplus):$(cat /uny/paths/include)"
-    export CPLUS_INCLUDE_PATH
-    echo "C_INCLUDE_PATH is:"
-    echo "$C_INCLUDE_PATH"
-    echo "CPLUS_INCLUDE_PATH is:"
-    echo "$CPLUS_INCLUDE_PATH"
+    echo "CPATH=$CPATH"
+    echo "CPLUS_INCLUDE_PATH=$CPLUS_INCLUDE_PATH"
     set -vx
 }
 
 function dependencies_file_and_unset_vars {
-    executables="$(find /uny/pkg/"$pkgname"/"$pkgver" -executable -type f)"
-    for o in $executables; do
-        if [[ ! -L $o && -f $o ]]; then
-            echo
-            echo "Shared objects required by: $o"
-            ldd "$o"
-            ldd "$o" | grep -v "$pkgname/$pkgver" | sed "s|^.*ld-linux.*||" | grep -o "uny/pkg\(.*\)" | sed -e "s+uny/pkg/+unypkg/+" | grep -Eo "(unypkg/[a-z0-9_-]+/[0-9a-z.]*)" | sort -u >>/uny/pkg/"$pkgname"/"$pkgver"/rdep
-        fi
-    done
-
-    sort -u /uny/pkg/"$pkgname"/"$pkgver"/rdep -o /uny/pkg/"$pkgname"/"$pkgver"/rdep
-
-    if [[ -n ${manual_deps[*]} ]]; then
-        for mandep in "${manual_deps[@]}"; do
-            mandep_ver="$(basename /uny/pkg/"$mandep"/*)"
-            echo unypkg/"$mandep"/"$mandep_ver" >>/uny/pkg/"$pkgname"/"$pkgver"/rdep
-        done
-    fi
-
-    echo "Packages required by unypkg/$pkgname/$pkgver:"
-    cat /uny/pkg/"$pkgname"/"$pkgver"/rdep
-
-    unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH LD_RUN_PATH LDFLAGS CFLAGS
+    uny_finalize_pkg "$pkgname" "$pkgver"
 }
 
 function cleanup_verbose_off_timing_end {
-    # rm -rf /sources/"$pkgname"*"$pkgver"
     shopt -u nocaseglob
     duration=$SECONDS
     echo "$((duration / 60)) minutes and $((duration % 60)) seconds elapsed."
@@ -317,57 +553,106 @@ function cleanup_verbose_off_timing_end {
     exec 2>&4 1>&3
 }
 
-#############################################################################################################################
-### Stripping and packaging functions
 function binary_stripping {
-    executables="$(find /uny/pkg/"$pkgname"/"$pkgver" -executable -type f)"
-    for i in $executables; do
-        echo "stripping: $i"
-        strip --strip-unneeded $i
-    done
+    local target_dir="/uny/pkg/$pkgname/$pkgver"
+    if [[ "$pkgname" == "*" ]]; then
+        target_dir="/uny/pkg"
+    fi
+    while IFS= read -r -d '' f; do
+        uny_is_elf "$f" || continue
+        strip --strip-unneeded "$f" 2>/dev/null || true
+    done < <(find "$target_dir" -type f -print0)
 }
 
-function github_release {
-    XZ_OPT="-9 --threads=0 --memory=90%" tar -cJpf unypkg-"$pkg".tar.xz "$pkg"
-    gh -R unypkg/"$pkg" release create "$pkgv"-"$uny_build_date_now" --generate-notes \
-        "$pkg/$pkgv/.uny/vdet#vdet - $vdet_content" "$gh_rdep_file" unypkg-"$pkg".tar.xz "$pkg"-build.log "$source_archive_new"
+#############################################################################################################################
+### v2 Generation & Atomic System Switch Helpers
+
+function uny_nux_path {
+    if [[ -L /uny/uny/nux && "$(readlink /uny/uny/nux 2>/dev/null)" == "/nux" ]]; then
+        printf '/nux\n'
+    else
+        printf '/uny/nux\n'
+    fi
 }
 
-function package_unypkg {
-    set +x
-    binary_stripping
-    cd /uny/pkg || exit
-    for pkg in /uny/sources/release-*; do
-        vdet_new_file="${pkg//release-/vdet-}"
-        vdet_content="$(cat "$vdet_new_file")"
+function uny_atomic_switch_gen {
+    local target_gen="$1"
+    if [[ ! -d "/uny/ver/$target_gen" ]]; then
+        echo "Generation /uny/ver/$target_gen does not exist." >&2
+        return 1
+    fi
+    local nux_link
+    nux_link="$(uny_nux_path)"
+    ln -sfn "/uny/ver/${target_gen}" "${nux_link}.tmp"
+    mv -Tf "${nux_link}.tmp" "${nux_link}"
+}
 
-        pkg="$(echo "$pkg" | grep -Eo "release.*" | sed -e "s|release-||")"
-        pkgv="$(echo "$vdet_content" | head -n 1)"
+function uny_materialize_generation {
+    local gen_name="$1"
+    local manifest_file="${2:-/uny/ver/manifest}"
+    local local_file="${3:-/uny/ver/local}"
+    local tmp_gen="/uny/ver/${gen_name}.tmp.$$"
 
-        mkdir "$pkg"/"$pkgv"/.uny
-        cp "$vdet_new_file" "$pkg"/"$pkgv"/.uny/vdet
-        rm -f /home/runner/work/"$pkg"/"$pkg"/UNY_AUTO_PAT /home/runner/work/"$pkg"/"$pkg"/GH_TOKEN
-        cp /home/runner/work/"$pkg"/"$pkg"/* "$pkg"/"$pkgv"/.uny/
+    rm -rf "$tmp_gen"
+    mkdir -p "$tmp_gen/bin"
 
-        source_archive_orig="$(echo /uny/sources/"$pkg"-"$pkgv".tar.*)"
-        source_archive_new="$(echo "$source_archive_orig" | sed -r -e "s|^.*/||" -e "s|(\.tar.*$)|-source\1|")"
-        cp -a "$source_archive_orig" "$source_archive_new"
-        cp -a /uny/uny/build/logs/"$pkg"-*.log "$pkg"-build.log
+    local -A excluded_pkgs=()
+    local -a added_specs=()
+    if [[ -f "$local_file" ]]; then
+        local op spec
+        while read -r op spec; do
+            [[ -z "$op" || "$op" == \#* ]] && continue
+            case "$op" in
+            -) excluded_pkgs["${spec#unypkg/}"]=1 ;;
+            +) added_specs+=("${spec#unypkg/}") ;;
+            esac
+        done <"$local_file"
+    fi
 
-        if [[ -s "$pkg"/"$pkgv"/rdep ]]; then
-            mv "$pkg"/"$pkgv"/rdep "$pkg"/"$pkgv"/.uny/rdep
-            rdep_content="$(sed "s|unypkg/||" "$pkg"/"$pkgv"/.uny/rdep)"
-            if [[ "${#rdep_content}" -gt 200 ]]; then
-                rdep_content="$(for i in {1..5}; do sed -n ${i}p <<<$rdep_content; done) ..."
-            fi
-            gh_rdep_file="$pkg/$pkgv/.uny/rdep#rdep - $rdep_content"
-            github_release
+    local -a active_specs=()
+    if [[ -f "$manifest_file" ]]; then
+        local line rel_spec excl
+        while read -r line; do
+            [[ -z "$line" || "$line" == \#* ]] && continue
+            rel_spec="${line#unypkg/}"
+            local skip=0
+            for excl in "${!excluded_pkgs[@]}"; do
+                if [[ "$rel_spec" == "$excl" || "$rel_spec" == "$excl/"* ]]; then
+                    skip=1
+                    break
+                fi
+            done
+            [[ $skip -eq 0 ]] && active_specs+=("$rel_spec")
+        done <"$manifest_file"
+    fi
+
+    for spec in "${added_specs[@]}"; do
+        local name prefix best
+        if [[ "$spec" == */* ]]; then
+            name="${spec%%/*}"
+            prefix="${spec#*/}"
+            best="$(printf '%s\n' /uny/pkg/"$name"/"$prefix"* 2>/dev/null | xargs -r -n1 basename 2>/dev/null | sort -V | tail -n 1)"
+            [[ -n "$best" ]] && active_specs+=("$name/$best")
         else
-            echo "nd" >"$pkg"/"$pkgv"/.uny/nordep
-            gh_rdep_file="$pkg/$pkgv/.uny/nordep#nordep - No run dependencies"
-            github_release
+            best="$(uny_latest_pkg_ver "$spec" 2>/dev/null || true)"
+            [[ -n "$best" ]] && active_specs+=("$spec/$best")
         fi
     done
+
+    local item bname pkg_dir
+    for rel_spec in "${active_specs[@]}"; do
+        pkg_dir="/uny/pkg/$rel_spec"
+        [[ -d "$pkg_dir/bin" ]] || continue
+        for item in "$pkg_dir/bin"/*; do
+            [[ -e "$item" || -L "$item" ]] || continue
+            bname="$(basename "$item")"
+            ln -sfn "$item" "$tmp_gen/bin/$bname"
+        done
+    done
+
+    rm -rf "/uny/ver/${gen_name}"
+    mv -Tf "$tmp_gen" "/uny/ver/${gen_name}"
+    uny_atomic_switch_gen "$gen_name"
 }
 
 if [[ $x == "yes" ]]; then

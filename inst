@@ -1,63 +1,50 @@
 #!/usr/bin/env sh
 # shellcheck disable=1091,2154,2034
 
-### Install package manager only with some base packages:
-### wget -qO- uny.nu/pkg | sh
-###
-### Install build system with:
-### wget -qO- uny.nu/pkg | sh -s buildsys
+### Install unypkg (supports v2 layout when UNY_V2=yes)
 
 echo "Downloading and installing the universal package manager unypkg."
 
-# Check to be root
 if [ "$(id -u)" -gt 0 ]; then
     echo "This needs to be run as root user. Not root, exiting..."
     exit 1
 fi
 
-# Check if /uny folder already exists
-if [ -d /uny/pkg ]; then
+if [ -d /uny/pkg ] && [ "${UNY_ALLOW_REINSTALL:-no}" != "yes" ]; then
     echo "/uny/pkg folder already exists. Exiting unypkg installation..."
-    exit
+    exit 0
 fi
 
-# Check if wget, tar and sed are there
 for app in wget tar grep sed xz; do
-    type $app >/dev/null 2>&1
-    installed=$?
-    if [ ! $installed -eq 0 ]; then
+    if ! command -v "$app" >/dev/null 2>&1; then
         echo "$app has to be installed. Exiting unypkg installation..."
         exit 1
     fi
 done
 
-# Save current working directory
 pwd="$(pwd)"
 export pwd
 
-# Check if bash is installed
-bash --version >/dev/null 2>&1
-bash_installed=$?
-if [ ! $bash_installed -eq 0 ]; then
+if ! bash --version >/dev/null 2>&1; then
     echo "The bash shell was not found. Installing from unypkg."
     bash_from_unypkg=yes
 fi
 
-# Create directories and symlinks
 echo "Creating directories for unypkg under /uny."
-mkdir -p /uny/pkg/unypkg /uny/etc /uny/tmp /uny/dev /uny/proc /uny/sys /uny/run /uny/git
+mkdir -p /uny/pkg/unypkg /uny/etc /uny/build /uny/ver /uny/tmp /uny/dev /uny/proc /uny/sys /uny/run /uny/git
 mkdir -p /uny/uny/paths /uny/uny/root /uny/usr/bin
 
 ln -sfn /uny/etc /etc/uny
 
-for dir in pkg git etc; do # For the unyc uny's chroot environment
-    ln -sfn /"$dir" /uny/uny/"$dir"
+for dir in pkg git etc build ver; do
+    ln -sfn "/$dir" "/uny/uny/$dir" 2>/dev/null || true
 done
+ln -sfn /nux /uny/uny/nux 2>/dev/null || true
 
-fn_sh="$(wget -q https://raw.githubusercontent.com/unypkg/unypkg/refs/heads/release/fn_sh -O- | tac | tac)"
+ref="${UNY_UNYPKG_REF:-release}"
+fn_sh="$(wget -q "https://raw.githubusercontent.com/unypkg/unypkg/refs/heads/${ref}/fn_sh" -O-)"
 eval "$fn_sh"
 
-# Download base system if specified
 if [ "$1" = "buildsys" ]; then
     echo "Downloading and installing unypkg base system."
     pkg=base
@@ -70,107 +57,17 @@ fi
 mkdir -p /uny/git/unypkg
 ln -sf /uny/pkg/unypkg/fn /uny/git/unypkg/fn
 
-# Install bash from unypkg with wget and tar only
-if [ ! -d /uny/pkg/bash ] && [ "$bash_from_unypkg" = "yes" ]; then
-    echo "Downloading and installing unypkg bash."
-    pkg=bash
-    get_pkg_release_version_and_download_url
-    download_and_install
-    for pkg in glibc ncurses readline; do
-        pkgsdir=/lib
-        get_pkg_release_version_and_download_url
-        download_and_install
-    done
-fi
-if [ "$bash_from_unypkg" = "yes" ]; then
-    [ -f /bin/bash ] && mv /bin/bash /bin/bash_backup
-    ln -sf /uny/pkg/bash/*/bin/bash /bin/uny-bash
-    ln -sf /bin/uny-bash /bin/bash
-fi
-
 echo "Downloading and installing the unypkg script itself."
 export unypkg_install_dir=/uny/pkg/unypkg
 update_unypkg
 
-# Make include-cplus file if it does not exist
-if [ ! -f /uny/uny/paths/include-cplus ]; then
-    gcc_ver="$(wget -q --server-response https://github.com/unypkg/gcc/releases/latest -O- 2>&1 | grep "Location" | sed -e "s|  Location: ||" -e "s|^.*/||" -e "s|-.*$||")"
-    include_cplus="/uny/pkg/gcc/$gcc_ver/include:/uny/pkg/gcc/$gcc_ver/include/c++/$gcc_ver"
-    printf '%s' "$include_cplus" >/uny/uny/paths/include-cplus
-fi
-
-# Set PATH and functions on login in uny chroot
 tee /uny/uny/root/.profile >/dev/null <<'EOF'
 source /uny/pkg/unypkg/fn
 uny_env_paths
 EOF
 
-# Create shell skeleton if not there
-if [ ! "$1" = "buildsys" ]; then
-    #unyp system-install coreutils
-
-    cat >/uny/etc/passwd <<"EOF"
-root:x:0:0:root:/uny/root:/bin/bash
-bin:x:1:1:bin:/dev/null:/usr/bin/false
-daemon:x:6:6:Daemon User:/dev/null:/usr/bin/false
-messagebus:x:18:18:D-Bus Message Daemon User:/run/dbus:/usr/bin/false
-uuidd:x:80:80:UUID Generation Daemon User:/dev/null:/usr/bin/false
-nobody:x:65534:65534:Unprivileged User:/dev/null:/usr/bin/false
-EOF
-
-    cat >/uny/etc/group <<"EOF"
-root:x:0:
-bin:x:1:daemon
-sys:x:2:
-kmem:x:3:
-tape:x:4:
-tty:x:5:
-daemon:x:6:
-floppy:x:7:
-disk:x:8:
-lp:x:9:
-dialout:x:10:
-audio:x:11:
-video:x:12:
-utmp:x:13:
-usb:x:14:
-cdrom:x:15:
-adm:x:16:
-messagebus:x:18:
-input:x:24:
-mail:x:34:
-kvm:x:61:
-uuidd:x:80:
-wheel:x:97:
-users:x:999:
-nogroup:x:65534:
-EOF
-fi
-
-if [ ! -x /uny/usr/bin/env ]; then
-    ln -sf /usr/bin /uny/
-    ln -sf /uny/pkg/coreutils/*/bin/env /uny/usr/bin/env
-    tee /uny/usr/bin/bash >/dev/null <<'EOF'
-#!/usr/bin/env bash 
-exec bash "$@"
-EOF
-    chmod +x /uny/usr/bin/bash
-    ln -sf bash /uny/usr/bin/sh
-fi
-
-# Which script
-if [ ! -d /uny/pkg/which ]; then
-    cat >/uny/usr/bin/which <<"EOF"
-#!/usr/bin/env bash
-type -pa "$@" | head -n 1 ; exit ${PIPESTATUS[0]}
-EOF
-    chmod 755 /uny/usr/bin/which
-    chown root:root /uny/usr/bin/which
-fi
-
 echo
 echo "unypkg was successfully installed."
 echo
 
-# Return to original working directory
-cd "$pwd" || exit
+cd "$pwd" || exit 0

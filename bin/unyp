@@ -1,54 +1,27 @@
 #!/usr/bin/env bash
 # shellcheck disable=1090,1091,2001,2034,2154
 
-[ "$(id -u)" != 0 ] && echo "Not root, you need to be root to run this script. Exiting." && exit
+[ "$(id -u)" != 0 ] && echo "Not root, you need to be root to run this script. Exiting." && exit 1
 
 unyp_dir="$(dirname "$(readlink "$0")")"
 unypkg_install_dir="$(
-    cd "$unyp_dir/.." || exit
+    cd "$unyp_dir/.." || exit 1
     pwd
 )"
 
-shopt -s extglob
+shopt -s extglob nullglob
 source "$unypkg_install_dir"/help
 source "$unypkg_install_dir"/fn
 source "$unypkg_install_dir"/fn_sh
 
 function parse_pkg_options {
-    # Parse package options
     if [[ $pkgopt == *'/'* ]]; then
-        if [[ $pkgopt == *'/'*'/'* ]]; then
-            if [[ $pkgopt == *'/'*'/'*'/'* ]]; then
-                if [[ $pkgopt == *'/'*'/'*'/'*'/'* ]]; then
-                    # Five options given, 4 slashes
-                    pkg="$(echo "$pkgopt" | cut -f 1 -d "/")"
-                    pkgveropt="$(echo "$pkgopt" | cut -f 2 -d "/")"
-                    pkgdet1="$(echo "$pkgopt" | cut -f 3 -d "/")"
-                    pkgdet2="$(echo "$pkgopt" | cut -f 4 -d "/")"
-                    pkgdet3="$(echo "$pkgopt" | cut -f 5 -d "/")"
-                else
-                    # Four options given, 3 slashes
-                    pkg="$(echo "$pkgopt" | cut -f 1 -d "/")"
-                    pkgveropt="$(echo "$pkgopt" | cut -f 2 -d "/")"
-                    pkgdet1="$(echo "$pkgopt" | cut -f 3 -d "/")"
-                    pkgdet2="$(echo "$pkgopt" | cut -f 4 -d "/")"
-                    unset pkgdet3
-                fi
-            else
-                # Three options given, 2 slashes
-                pkg="$(echo "$pkgopt" | cut -f 1 -d "/")"
-                pkgveropt="$(echo "$pkgopt" | cut -f 2 -d "/")"
-                pkgdet1="$(echo "$pkgopt" | cut -f 3 -d "/")"
-                unset pkgdet2 pkgdet3
-            fi
-        else
-            # Two options given, 1 slash
-            pkg="$(echo "$pkgopt" | cut -f 1 -d "/")"
-            pkgveropt="$(echo "$pkgopt" | cut -f 2 -d "/")"
-            unset pkgdet1 pkgdet2 pkgdet3
-        fi
+        pkg="$(echo "$pkgopt" | cut -f 1 -d "/")"
+        pkgveropt="$(echo "$pkgopt" | cut -f 2 -d "/")"
+        pkgdet1="$(echo "$pkgopt" | cut -f 3 -d "/")"
+        pkgdet2="$(echo "$pkgopt" | cut -f 4 -d "/")"
+        pkgdet3="$(echo "$pkgopt" | cut -f 5 -d "/")"
     else
-        # One option given, no slashes
         pkg="$pkgopt"
         unset pkgveropt pkgdet1 pkgdet2 pkgdet3
     fi
@@ -58,167 +31,221 @@ function parse_pkg_options {
     fi
 }
 
+function uny_sync_configs {
+    local name="$1"
+    local ver_rev="$2"
+    local src_etc="/uny/pkg/$name/$ver_rev/etc"
+    [[ -d "$src_etc" ]] || return 0
+
+    local dst_etc="/uny/etc/$name"
+    mkdir -p "$dst_etc"
+
+    local f rel dst
+    while IFS= read -r -d '' f; do
+        rel="${f#"$src_etc/"}"
+        dst="$dst_etc/$rel"
+        mkdir -p "$(dirname "$dst")"
+        if [[ ! -e "$dst" ]]; then
+            cp -a "$f" "$dst"
+        elif ! cmp -s "$f" "$dst"; then
+            cp -a "$f" "${dst}.unynew"
+            echo "Config update available: ${dst}.unynew"
+        fi
+    done < <(find "$src_etc" -type f -print0)
+}
+
 function install_packages {
     parameters=("$@")
     for pkgopt in "${parameters[@]}"; do
         parse_pkg_options
+        get_pkg_release_version_and_download_url || exit 1
+        download_and_install || exit 1
 
-        # Pre download checks
-        if [[ $(wget -S https://github.com/unypkg/"$pkg" -O- 2>&1 | grep -o "HTTP/.*" | sed -e "s|HTTP[^ ]* ||" -e "s|[^0-9].*||") != 200 ]]; then
-            echo "${print_indent}unypkg repo https://github.com/unypkg/$pkg does not seem to exist. Aborting." && exit
+        local rdep_file=""
+        if [[ -s /uny/pkg/"$pkg"/"$pkgver"/meta/rdep ]]; then
+            rdep_file=/uny/pkg/"$pkg"/"$pkgver"/meta/rdep
+        elif [[ -s /uny/pkg/"$pkg"/"$pkgver"/.uny/rdep ]]; then
+            rdep_file=/uny/pkg/"$pkg"/"$pkgver"/.uny/rdep
         fi
 
-        if [[ $pkgveropt == *rdep-* ]]; then
-            pkgrdep="$(echo "$pkgveropt" | grep -Eo "rdep.*" | sed -e "s|rdep||" -e "s|_|/|g" -e "s|-| |g")"
-            pkgrdeplist="$(for i in $pkgrdep; do echo "$i" | tr -d " "; done)"
-            pkgveropt="$(echo "$pkgveropt" | grep -Eo "^[0-9a-z.]+" | sed "s|rdep||")"
-        fi
-        if echo "$pkgveropt" | grep -qE "[_]"; then
-            echo "You need to specify the package version as package/1.1.1w, package/1.1.1w-rdep-openssl_1.1.1w-anotherapp_2.0 or package/latest"
-            echo "Aborting" && exit 1
-        fi
-
-        get_pkg_release_version_and_download_url
-
-        # Run preinstallation script
-        pre_install_url="https://raw.githubusercontent.com/unypkg/$pkg/$pkg_release/0_pre_install_script.sh"
-        if wget -S "$pre_install_url" -O- 2>&1 | grep -q '200 OK'; then
-            echo "Running pre-installation script of package $pkg."
-            wget -q "$pre_install_url" -O- | bash
-        fi
-
-        download_and_install
-
-        # Download dependencies of package
-        function install_dependencies {
-            echo "${print_indent}    Installing dependencies for $pkg/$pkgver"
-            deps="$(sed "s|unypkg/||g" "$rdep_file")"
-            for dep in $deps; do
-                if [[ -d /uny/pkg/"$dep" ]]; then
-                    echo "${print_indent}      $dep is already installed."
-                else
-                    export print_indent="      "
-                    unyp install "$dep"/lib
-                    export print_indent=""
+        if [[ -n "$rdep_file" && ! $pkgdet1 =~ ^(nd|nodep)$ ]]; then
+            while IFS= read -r dep; do
+                [[ -z "$dep" ]] && continue
+                dep="${dep#unypkg/}"
+                if [[ ! -d /uny/pkg/"$dep" ]]; then
+                    unyp install "$dep"
                 fi
-            done
-        }
-
-        if [[ $pkgdet1 =~ ^("nd"|"nodep")$ || $pkgdet2 =~ ^("nd"|"nodep")$ || $pkgdet3 =~ ^("nd"|"nodep")$ ]]; then
-            echo "${print_indent}    Not installing dependencies for $pkg/$pkgver"
-        else
-            if [[ -s /uny/pkg/"$pkg"/"$pkgver"/rdep ]]; then
-                rdep_file=/uny/pkg/"$pkg"/"$pkgver"/rdep
-                install_dependencies
-            elif [[ -s /uny/pkg/"$pkg"/"$pkgver"/.uny/rdep ]]; then
-                rdep_file=/uny/pkg/"$pkg"/"$pkgver"/.uny/rdep
-                install_dependencies
-            else
-                echo "${print_indent}    No run dependencies file rdep found for package $pkg. Not downloading any dependencies."
-            fi
+            done <"$rdep_file"
         fi
 
-        # Run post installation script
-        if [[ -s /uny/pkg/"$pkg"/"$pkgver"/.uny/1_post_install_script.sh ]]; then
-            echo "Running post-installation script of package $pkg."
-            source /uny/pkg/"$pkg"/"$pkgver"/.uny/1_post_install_script.sh
-        fi
-
-        # Add to paths files
-        for usrpath in /uny/pkg/"$pkg"/"$pkgver"/*; do
-            case "$(basename "$usrpath")" in
-            vdet | rdep) continue ;;
-            esac
-            #pkgver="$(echo "$usrpath" | sed -e "s|.*$pkg/||" -e "s|/.*||")"
-            pathtype="$(basename "$usrpath")"
-            [[ ! -f /uny/uny/paths/$pathtype ]] && touch /uny/uny/paths/"$pathtype"
-            if grep -q "/$pkg/[^/:]*" /uny/uny/paths/"$pathtype"; then
-                sed "s+/$pkg/[^/:]*+/$pkg/$pkgver+" -i /uny/uny/paths/"$pathtype"
-            else
-                [[ ! $pkg == "glibc" ]] && delim=":" || delim=""
-                echo -n "$delim/uny/pkg/$pkg/$pkgver/$pathtype" >>/uny/uny/paths/"$pathtype"
-            fi
-        done
+        uny_sync_configs "$pkg" "$pkgver"
     done
 }
 
 function system_install_packages {
-    packages=("$@")
-    for pkgopt in "${packages[@]}"; do
+    install_packages "$@"
+    local current_gen next_gen snapshot local_rev
+    local nux_link
+    nux_link="$(uny_nux_path)"
+    if [[ -L "$nux_link" ]]; then
+        current_gen="$(basename "$(readlink "$nux_link")")"
+        snapshot="${current_gen%-*}"
+        local_rev="${current_gen##*-}"
+        next_gen="${snapshot}-$((local_rev + 1))"
+    else
+        uny_build_date
+        next_gen="${uny_snapshot_ver}-0"
+    fi
+
+    mkdir -p /uny/ver
+    for pkgopt in "$@"; do
         parse_pkg_options
-
-        if [[ ! -d /uny/pkg/"$pkg" ]]; then
-            unyp install "$pkgopt"
+        if ! grep -q "^+ unypkg/${pkg}$" /uny/ver/local 2>/dev/null; then
+            echo "+ unypkg/${pkg}" >>/uny/ver/local
         fi
+    done
+    uny_materialize_generation "$next_gen"
+}
 
-        if [[ -n $pkgveropt ]]; then
-            pkg_base=(/uny/pkg/"$pkg"/"$pkgveropt"*)
-        else
-            pkg_base=(/uny/pkg/"$pkg"/*)
+function unyp_sync_or_upgrade {
+    local snapshot="${1:-}"
+    if [[ -z "$snapshot" ]]; then
+        uny_build_date
+        snapshot="$uny_snapshot_ver"
+    fi
+    local next_gen="${snapshot}-0"
+    uny_materialize_generation "$next_gen"
+    echo "Switched /uny/nux -> /uny/ver/$next_gen"
+}
+
+function unyp_rollback {
+    local target="$1"
+    local current_gen=""
+    local nux_link
+    nux_link="$(uny_nux_path)"
+    [[ -L "$nux_link" ]] && current_gen="$(basename "$(readlink "$nux_link")")"
+
+    if [[ -z "$target" ]]; then
+        target="$(find /uny/ver -mindepth 1 -maxdepth 1 -type d ! -name "${current_gen}" -printf '%f\n' | sort -V | tail -n 1)"
+    fi
+    if [[ -z "$target" || ! -d "/uny/ver/$target" ]]; then
+        echo "No valid rollback generation found." >&2
+        exit 1
+    fi
+    uny_atomic_switch_gen "$target"
+    echo "Rolled back /uny/nux -> /uny/ver/$target"
+}
+
+function unyp_gc {
+    local keep="${1:-3}"
+    local active_gen=""
+    local nux_link
+    nux_link="$(uny_nux_path)"
+    [[ -L "$nux_link" ]] && active_gen="$(basename "$(readlink "$nux_link")")"
+
+    local -a all_gens=()
+    mapfile -t all_gens < <(find /uny/ver -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V)
+
+    local total="${#all_gens[@]}"
+    local idx=0
+    local gen
+    for gen in "${all_gens[@]}"; do
+        if [[ $((total - idx)) -gt "$keep" && "$gen" != "$active_gen" ]]; then
+            echo "Pruning generation: $gen"
+            rm -rf "/uny/ver/$gen"
         fi
+        idx=$((idx + 1))
+    done
 
-        if ! ls "${pkg_base[0]}" 1>/dev/null 2>&1; then
-            echo "Something went wrong finding the package folder. Aborting."
-            #exit 1
+    # Build transitive live package set from remaining generations
+    local -A live_pkgs=()
+    local -a queue=()
+    local bin_link target pkg_key
+    while IFS= read -r -d '' bin_link; do
+        target="$(readlink -f "$bin_link" 2>/dev/null || true)"
+        if [[ "$target" == /uny/pkg/* ]]; then
+            pkg_key="$(printf '%s\n' "${target#/uny/pkg/}" | cut -d/ -f1,2)"
+            if [[ -z "${live_pkgs[$pkg_key]:-}" ]]; then
+                live_pkgs["$pkg_key"]=1
+                queue+=("$pkg_key")
+            fi
         fi
+    done < <(find /uny/ver -path '/uny/ver/*/bin/*' -type l -print0)
 
-        shopt -s nullglob
-        declare -a bin_items
-        for bin_item in "${pkg_base[0]}"/bin/* "${pkg_base[0]}"/sbin/*; do
-            bin_items+=("$bin_item")
-        done
-
-        if [[ -z ${bin_items[0]} ]]; then
-            echo "No executables found in installed package $pkg. Doing nothing."
-        else
-            ln="ln"
-            for lnfile in /uny/pkg/coreutils/*/bin/ln; do
-                if [[ -e "$lnfile" ]]; then
-                    ln="$lnfile"
+    local i=0 dep_link
+    while [[ $i -lt ${#queue[@]} ]]; do
+        pkg_key="${queue[$i]}"
+        i=$((i + 1))
+        if [[ -d "/uny/pkg/$pkg_key/dep" ]]; then
+            for dep_link in "/uny/pkg/$pkg_key/dep"/*; do
+                [[ -L "$dep_link" ]] || continue
+                target="$(readlink -f "$dep_link" 2>/dev/null || true)"
+                if [[ "$target" == /uny/pkg/* ]]; then
+                    local dep_key
+                    dep_key="$(printf '%s\n' "${target#/uny/pkg/}" | cut -d/ -f1,2)"
+                    if [[ -z "${live_pkgs[$dep_key]:-}" ]]; then
+                        live_pkgs["$dep_key"]=1
+                        queue+=("$dep_key")
+                    fi
                 fi
             done
-            for bin_item in "${bin_items[@]}"; do
-                basename_bin_item="$(basename "$bin_item")"
-                dirname_bin_item="$(dirname "$bin_item")"
-                base_dirname_bin_item="$(basename "$dirname_bin_item")"
+        fi
+    done
 
-                echo "Linking /$base_dirname_bin_item/uny-$basename_bin_item to $bin_item"
-                $ln -sfv "$bin_item" /"$base_dirname_bin_item"/uny-"$basename_bin_item"
-
-                base_dir_and_bin="/$base_dirname_bin_item/$basename_bin_item"
-                if [[ -L $base_dir_and_bin && ! $(readlink "$base_dir_and_bin") == "uny-$basename_bin_item" ]]; then
-                    echo "Backing up existing Link to $base_dirname_bin_item/${basename_bin_item}_backup"
-                    mv -fv /"$base_dirname_bin_item"/"$basename_bin_item" /"$base_dirname_bin_item"/"$basename_bin_item"_backup
-                fi
-                if [[ ! -e $base_dir_and_bin ]]; then
-                    echo "Linking $base_dir_and_bin to /$base_dirname_bin_item/uny-$basename_bin_item"
-                    $ln -sfv uny-"$basename_bin_item" /"$base_dirname_bin_item"/"$basename_bin_item"
-                fi
-                echo ""
-            done
+    local pkg_dir
+    for pkg_dir in /uny/pkg/*/*; do
+        [[ -d "$pkg_dir" ]] || continue
+        pkg_key="${pkg_dir#/uny/pkg/}"
+        if [[ -z "${live_pkgs[$pkg_key]:-}" ]]; then
+            echo "Garbage collecting unreferenced package: $pkg_key"
+            rm -rf "$pkg_dir"
         fi
     done
 }
 
-function remove_packages {
-    parameters=("$@")
-    for pkgopt in "${parameters[@]}"; do
-        parse_pkg_options
-
-        if [[ -d /uny/pkg/"$pkg" ]]; then
-            rm -rfv /uny/pkg/"$pkg"/"$pkgveropt"*
-        else
-            echo "Package $pkg could not be found and nothing was deleted."
+function unyp_verify {
+    local failures=0
+    local broken=0
+    local link
+    while IFS= read -r -d '' link; do
+        if [[ ! -e "$link" ]]; then
+            echo "BROKEN SYMLINK: $link -> $(readlink "$link")"
+            broken=$((broken + 1))
         fi
-    done
+    done < <(find /uny/ver /uny/pkg -type l -print0 2>/dev/null)
+
+    local elf missing
+    while IFS= read -r -d '' elf; do
+        uny_is_elf "$elf" || continue
+        missing="$(ldd "$elf" 2>/dev/null | grep 'not found' || true)"
+        if [[ -n "$missing" ]]; then
+            echo "MISSING LIB in $elf:"
+            echo "$missing"
+            failures=$((failures + 1))
+        fi
+    done < <(find /uny/pkg -type f -executable -print0 2>/dev/null)
+
+    echo "Verification summary: broken_symlinks=$broken missing_libs=$failures"
+    [[ $broken -eq 0 && $failures -eq 0 ]]
 }
 
 function list_packages {
-    ls /uny/pkg/*
+    ls -1d /uny/pkg/*/* 2>/dev/null || true
+}
+
+function unyp_status {
+    local nux_link
+    nux_link="$(uny_nux_path)"
+    if [[ -L "$nux_link" ]]; then
+        echo "Active generation: $(readlink "$nux_link")"
+    else
+        echo "Active generation: (none)"
+    fi
+    echo "Generations in /uny/ver:"
+    find /uny/ver -mindepth 1 -maxdepth 1 -type d -printf '  %f\n' 2>/dev/null | sort -V || true
 }
 
 case "$1" in
-
 i | inst | install)
     shift
     install_packages "$@"
@@ -227,20 +254,33 @@ si | sysi | sysinst | system-install)
     shift
     system_install_packages "$@"
     ;;
-d | rm | ui | del | delete | remove | uninst | uninstall)
+sync | upgrade)
     shift
-    remove_packages "$@"
+    unyp_sync_or_upgrade "$@"
+    ;;
+rb | rollback)
+    shift
+    unyp_rollback "$@"
+    ;;
+gc)
+    shift
+    unyp_gc "$@"
+    ;;
+verify)
+    unyp_verify
+    ;;
+st | status)
+    unyp_status
     ;;
 l | ls | list)
-    shift # Added shift here too, assuming list_packages handles remaining args like the others
+    shift
     list_packages "$@"
     ;;
-uu | upduny | update-unypkg)
+uu | upd | upduny | update-unypkg)
     update_unypkg
     exit 0
     ;;
 *)
     print_help_unyp
     ;;
-
 esac
