@@ -3,7 +3,7 @@
 
 [ "$(id -u)" != 0 ] && echo "Not root, you need to be root to run this script. Exiting." && exit 1
 
-unyp_dir="$(dirname "$(readlink "$0")")"
+unyp_dir="$(dirname "$(readlink -f "$0")")"
 unypkg_install_dir="$(
     cd "$unyp_dir/.." || exit 1
     pwd

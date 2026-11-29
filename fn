@@ -648,7 +648,8 @@ function binary_stripping {
 ### v2 Generation & Atomic System Switch Helpers
 
 function uny_nux_path {
-    if [[ -L /uny/uny/nux && "$(readlink /uny/uny/nux 2>/dev/null)" == "/nux" ]]; then
+    # Inside chroot /uny, /uny/pkg is a symlink -> /pkg; on host, /uny/pkg is a real directory
+    if [[ -L /uny/pkg ]]; then
         printf '/nux\n'
     else
         printf '/uny/nux\n'
