@@ -593,7 +593,9 @@ function version_verbose_log_clean_unpack_cd {
         rm -rf /sources/"$pkgname"*"$upstream_ver"
     fi
     cd /sources || exit 1
-    tar --auto-compress -xf "$src_match"
+    if [[ ! -d "${pkgname}-${upstream_ver}" ]]; then
+        tar --auto-compress -xf "$src_match"
+    fi
     cd "$pkgname"-"$upstream_ver" || exit 1
 }
 
