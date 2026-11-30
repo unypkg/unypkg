@@ -449,6 +449,10 @@ function uny_finalize_pkg {
         fi
 
         if [[ -n "$resolved" && -e "$resolved" ]]; then
+            # Inside unyc chroot, readlink -f resolves /uny/pkg -> /pkg; normalize back to /uny/pkg
+            if [[ "$resolved" == /pkg/* ]]; then
+                resolved="/uny${resolved}"
+            fi
             ln -sfn "$resolved" "$pkgdir/dep/$soname"
             if [[ "$resolved" == /uny/pkg/* ]]; then
                 dep_pkg_ver="${resolved#/uny/pkg/}"
