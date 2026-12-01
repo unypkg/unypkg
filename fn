@@ -310,15 +310,27 @@ function uny_stage_build_deps {
 
     local glibc_ld
     glibc_ld="$(uny_glibc_ld 2>/dev/null || true)"
-    # GCC reads $LIBRARY_PATH/specs directly without Make/shell $ORIGIN mangling,
-    # libtool flag stripping, or post-build binary rewriting.
+    # Derive $LIBRARY_PATH/specs from `gcc -dumpspecs` so built-in specs (--eh-frame-hdr,
+    # *libgcc: -lgcc_s, etc.) stay intact while injecting $ORIGIN RPATH without Make/shell mangling.
+    if command -v gcc >/dev/null 2>&1; then
+        local extra_link=""
+        if [[ -n "$glibc_ld" ]]; then
+            extra_link=" %{!r:%{!static:%{!static-pie:-rpath ${origin_rpath}}}} %{!r:%{!static:%{!static-pie:%{!shared:%{!nostdlib:-dynamic-linker ${glibc_ld}}}}}}"
+        else
+            extra_link=" %{!r:%{!static:%{!static-pie:-rpath ${origin_rpath}}}}"
+        fi
+        gcc -dumpspecs | awk -v extra="$extra_link" '
+            { print }
+            $0 == "*link:" {
+                if (getline nextline > 0) {
+                    print nextline extra
+                }
+            }
+        ' >"$build_deps/lib/specs"
+    fi
     if [[ -n "$glibc_ld" ]]; then
-        printf '*link:\n+ %%{!r:%%{!static:%%{!static-pie:-rpath %s}}} %%{!r:%%{!static:%%{!static-pie:%%{!shared:%%{!nostdlib:-dynamic-linker %s}}}}}\n' \
-            "$origin_rpath" "$glibc_ld" >"$build_deps/lib/specs"
         export ldflags="-Wl,--dynamic-linker=${glibc_ld}"
     else
-        printf '*link:\n+ %%{!r:%%{!static:%%{!static-pie:-rpath %s}}}\n' \
-            "$origin_rpath" >"$build_deps/lib/specs"
         export ldflags=""
     fi
     export LDFLAGS="$ldflags"
