@@ -540,7 +540,7 @@ function uny_env_paths {
     set -vx
 }
 
-function add_to_paths_files {
+function uny_register_paths {
     mkdir -p /uny/paths
     for usrpath in /uny/pkg/"$pkgname"/"$pkgver"/*; do
         pathtype=$(basename "$usrpath")
@@ -558,7 +558,7 @@ function add_to_paths_files {
     uny_env_paths
 }
 
-function remove_from_paths_files {
+function uny_unregister_paths {
     if [[ -d /uny/pkg/$pkgname/$pkgver ]]; then
         for usrpath in /uny/pkg/"$pkgname"/"$pkgver"/*; do
             case "$(basename "$usrpath")" in
@@ -573,7 +573,7 @@ function remove_from_paths_files {
     fi
 }
 
-function version_verbose_log_clean_unpack_cd {
+function uny_prepare_build {
     SECONDS=0
     shopt -s nocaseglob
     local src_match
@@ -595,7 +595,7 @@ function version_verbose_log_clean_unpack_cd {
     exec > >(tee "$LOG_FILE") 2>&1
     set -vx
 
-    remove_from_paths_files
+    uny_unregister_paths
     if [[ ! $dont_clean == yes ]]; then
         rm -rf /uny/pkg/"$pkgname"/"$pkgver"
         rm -rf /sources/"$pkgname"*"$upstream_ver"
@@ -607,11 +607,7 @@ function version_verbose_log_clean_unpack_cd {
     cd "$pkgname"-"$upstream_ver" || exit 1
 }
 
-function get_env_var_values {
-    uny_stage_build_deps "$pkgname" "$@"
-}
-
-function get_include_paths_temp {
+function uny_use_temp_headers {
     set +vx
     if [[ -f /uny/paths/include-c-base ]]; then
         local c_inc cplus_inc
@@ -623,18 +619,14 @@ function get_include_paths_temp {
     set -vx
 }
 
-function get_include_paths {
+function uny_print_include_paths {
     set +vx
     echo "C_INCLUDE_PATH=$C_INCLUDE_PATH"
     echo "CPLUS_INCLUDE_PATH=$CPLUS_INCLUDE_PATH"
     set -vx
 }
 
-function dependencies_file_and_unset_vars {
-    uny_finalize_pkg "$pkgname" "$pkgver"
-}
-
-function cleanup_verbose_off_timing_end {
+function uny_finish_build {
     shopt -u nocaseglob
     duration=$SECONDS
     echo "$((duration / 60)) minutes and $((duration % 60)) seconds elapsed."
@@ -642,7 +634,7 @@ function cleanup_verbose_off_timing_end {
     exec 2>&4 1>&3
 }
 
-function binary_stripping {
+function uny_strip_pkg {
     local target_dir="/uny/pkg/$pkgname/$pkgver"
     if [[ "$pkgname" == "*" ]]; then
         target_dir="/uny/pkg"
@@ -652,6 +644,17 @@ function binary_stripping {
         strip --strip-unneeded "$f" 2>/dev/null || true
     done < <(find "$target_dir" -type f -print0)
 }
+
+# Legacy v1 compatibility aliases for older package build scripts
+function add_to_paths_files { uny_register_paths "$@"; }
+function remove_from_paths_files { uny_unregister_paths "$@"; }
+function version_verbose_log_clean_unpack_cd { uny_prepare_build "$@"; }
+function get_env_var_values { uny_stage_build_deps "$pkgname" "$@"; }
+function get_include_paths_temp { uny_use_temp_headers "$@"; }
+function get_include_paths { uny_print_include_paths "$@"; }
+function dependencies_file_and_unset_vars { uny_finalize_pkg "$pkgname" "$pkgver"; }
+function cleanup_verbose_off_timing_end { uny_finish_build "$@"; }
+function binary_stripping { uny_strip_pkg "$@"; }
 
 #############################################################################################################################
 ### v2 Generation & Atomic System Switch Helpers

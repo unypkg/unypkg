@@ -85,14 +85,14 @@ source /uny/build/active-env.sh
 # shellcheck source=/dev/null
 source /uny/build/active-recipe.sh
 
-version_verbose_log_clean_unpack_cd
+uny_prepare_build
 # shellcheck disable=SC2086
-get_env_var_values ${UNY_BDEPS_STR}
+uny_stage_build_deps "$pkgname" ${UNY_BDEPS_STR}
 
 pkg_build
 
-dependencies_file_and_unset_vars
-cleanup_verbose_off_timing_end
+uny_finalize_pkg
+uny_finish_build
 UNYEOF
 
 echo "Build finished for $pkgname ($latest_ver) under /uny/pkg/$pkgname/"
