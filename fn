@@ -397,8 +397,13 @@ function uny_finalize_pkg {
     while IFS= read -r -d '' f; do
         uny_is_elf "$f" || continue
 
-        # Strip debug symbols safely
-        strip --strip-unneeded "$f" 2>/dev/null || true
+        # Strip debug symbols via temp file + atomic mv so stripping a binutils .so
+        # while binutils' own strip is executing never truncates the mapped library.
+        if strip --strip-unneeded -o "${f}.strip.tmp" "$f" 2>/dev/null; then
+            mv -f "${f}.strip.tmp" "$f"
+        else
+            rm -f "${f}.strip.tmp"
+        fi
 
         # Collect direct DT_NEEDED sonames
         if command -v readelf >/dev/null 2>&1; then
