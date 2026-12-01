@@ -403,6 +403,27 @@ function uny_finalize_pkg {
                 [[ -n "$soname" ]] && needed_sonames["$soname"]=1
             done < <(readelf -d "$f" 2>/dev/null | sed -n 's/.*(NEEDED).*Shared library: \[\(.*\)\].*/\1/p')
         fi
+
+        # For ELFs deeper than 1 subdir (e.g. libexec/gcc/<triple>/<ver>/cc1), expose
+        # $pkgdir/dep at $ORIGIN/../dep so strictly relative RPATH works without patchelf.
+        local rel_elf="${f#"$pkgdir/"}"
+        local elf_dir
+        elf_dir="$(dirname "$rel_elf")"
+        if [[ "$elf_dir" == */* ]]; then
+            local parent_dir="${elf_dir%/*}"
+            if [[ ! -e "$pkgdir/$parent_dir/dep" && ! -L "$pkgdir/$parent_dir/dep" ]]; then
+                local up_prefix="" segs="$parent_dir"
+                while [[ -n "$segs" ]]; do
+                    up_prefix="../${up_prefix}"
+                    if [[ "$segs" == */* ]]; then
+                        segs="${segs%/*}"
+                    else
+                        segs=""
+                    fi
+                done
+                ln -sfn "${up_prefix}dep" "$pkgdir/$parent_dir/dep"
+            fi
+        fi
     done < <(find "$pkgdir" -path "$pkgdir/dep" -prune -o -path "$pkgdir/meta" -prune -o -type f -print0)
 
     local -A rdep_pkgs=()
