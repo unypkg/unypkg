@@ -404,12 +404,12 @@ function uny_finalize_pkg {
         # Strip debug symbols safely
         strip --strip-unneeded "$f" 2>/dev/null || true
 
-        # Normalize RPATH for nested ELFs (>1 subdir below pkgdir) if patchelf is available
+        # Ensure every ELF has the expected relative dep RPATH if patchelf is available
         if command -v patchelf >/dev/null 2>&1; then
-            local target_rpath
+            local target_rpath current_rpath
             target_rpath="$(uny_relative_dep_rpath "$pkgdir" "$f")"
-            # shellcheck disable=SC2016
-            if [[ "$target_rpath" != '$ORIGIN/../dep:$ORIGIN' ]]; then
+            current_rpath="$(patchelf --print-rpath "$f" 2>/dev/null || true)"
+            if [[ "$current_rpath" != "$target_rpath" ]]; then
                 patchelf --set-rpath "$target_rpath" "$f" 2>/dev/null || true
             fi
         fi
