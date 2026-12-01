@@ -214,7 +214,8 @@ function unyp_verify {
         fi
     done < <(find /uny/ver /uny/pkg -type l -print0 2>/dev/null)
 
-    local elf missing
+    local elf missing rpath
+    local bad_rpaths=0
     while IFS= read -r -d '' elf; do
         uny_is_elf "$elf" || continue
         missing="$(ldd "$elf" 2>/dev/null | grep 'not found' || true)"
@@ -223,10 +224,17 @@ function unyp_verify {
             echo "$missing"
             failures=$((failures + 1))
         fi
+        if command -v readelf >/dev/null 2>&1; then
+            rpath="$(readelf -d "$elf" 2>/dev/null | grep -E '\((RPATH|RUNPATH)\)' || true)"
+            if [[ "$rpath" == */uny/build/* || "$rpath" == *RIGIN* ]]; then
+                echo "BAD RPATH in $elf: $rpath"
+                bad_rpaths=$((bad_rpaths + 1))
+            fi
+        fi
     done < <(find /uny/pkg -type f -executable -print0 2>/dev/null)
 
-    echo "Verification summary: broken_symlinks=$broken missing_libs=$failures"
-    [[ $broken -eq 0 && $failures -eq 0 ]]
+    echo "Verification summary: broken_symlinks=$broken missing_libs=$failures bad_rpaths=$bad_rpaths"
+    [[ $broken -eq 0 && $failures -eq 0 && $bad_rpaths -eq 0 ]]
 }
 
 function list_packages {

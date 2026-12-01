@@ -308,10 +308,12 @@ function uny_stage_build_deps {
 
     local glibc_ld
     glibc_ld="$(uny_glibc_ld 2>/dev/null || true)"
+    # Use concrete build_deps RPATH at build time because GNU Make eats $O in $ORIGIN;
+    # uny_finalize_pkg patches every installed ELF to relative $ORIGIN/... RPATH via patchelf.
     if [[ -n "$glibc_ld" ]]; then
-        export ldflags="-Wl,-rpath=\$ORIGIN/../dep:\$ORIGIN -Wl,--dynamic-linker=${glibc_ld}"
+        export ldflags="-Wl,-rpath=${build_deps}/lib -Wl,--dynamic-linker=${glibc_ld}"
     else
-        export ldflags="-Wl,-rpath=\$ORIGIN/../dep:\$ORIGIN"
+        export ldflags="-Wl,-rpath=${build_deps}/lib"
     fi
     export LDFLAGS="$ldflags"
 
@@ -363,7 +365,7 @@ function uny_relative_dep_rpath {
     dirpart="$(dirname "$rel")"
     if [[ "$dirpart" == "." ]]; then
         # shellcheck disable=SC2016
-        printf '$ORIGIN/dep\n'
+        printf '$ORIGIN/dep:$ORIGIN/lib\n'
         return
     fi
     local depth=1
@@ -375,7 +377,22 @@ function uny_relative_dep_rpath {
         prefix="../${prefix}"
     done
     # shellcheck disable=SC2016
-    printf '$ORIGIN/%sdep:$ORIGIN\n' "$prefix"
+    printf '$ORIGIN/%sdep:$ORIGIN/%slib:$ORIGIN\n' "$prefix" "$prefix"
+}
+
+# Run patchelf with given flags on target file, retrying via temp copy on ETXTBSY (e.g. patchelf updating itself)
+function uny_patchelf_apply {
+    local f="$1"
+    shift
+    if patchelf "$@" "$f" 2>/dev/null; then
+        return 0
+    fi
+    local tmp="${f}.patchelf.tmp"
+    if cp -a "$f" "$tmp" 2>/dev/null && patchelf "$@" "$tmp" 2>/dev/null; then
+        mv -f "$tmp" "$f" 2>/dev/null || rm -f "$tmp"
+    else
+        rm -f "$tmp"
+    fi
 }
 
 # Finalize a built package in /uny/pkg/<pkgname>/<pkgver_rev>:
@@ -397,6 +414,8 @@ function uny_finalize_pkg {
 
     local -A needed_sonames=()
     local f soname
+    local glibc_ld=""
+    glibc_ld="$(uny_glibc_ld 2>/dev/null || true)"
 
     while IFS= read -r -d '' f; do
         uny_is_elf "$f" || continue
@@ -404,13 +423,19 @@ function uny_finalize_pkg {
         # Strip debug symbols safely
         strip --strip-unneeded "$f" 2>/dev/null || true
 
-        # Ensure every ELF has the expected relative dep RPATH if patchelf is available
+        # Ensure every ELF has the expected relative dep/lib RPATH and Stage 2 PT_INTERP if patchelf is available
         if command -v patchelf >/dev/null 2>&1; then
-            local target_rpath current_rpath
+            local target_rpath current_rpath current_interp
             target_rpath="$(uny_relative_dep_rpath "$pkgdir" "$f")"
             current_rpath="$(patchelf --print-rpath "$f" 2>/dev/null || true)"
             if [[ "$current_rpath" != "$target_rpath" ]]; then
-                patchelf --set-rpath "$target_rpath" "$f" 2>/dev/null || true
+                uny_patchelf_apply "$f" --set-rpath "$target_rpath"
+            fi
+            if [[ "$name" != "glibc" && -n "$glibc_ld" ]]; then
+                current_interp="$(patchelf --print-interpreter "$f" 2>/dev/null || true)"
+                if [[ -n "$current_interp" && "$current_interp" != "$glibc_ld" ]]; then
+                    uny_patchelf_apply "$f" --set-interpreter "$glibc_ld"
+                fi
             fi
         fi
 
