@@ -284,18 +284,10 @@ function uny_stage_build_deps {
         printf '%s\n' "${staged_bdeps[@]}" | sort -u >"$build_root/bdep.tmp"
     fi
 
-    # Add stage2 temporary standard headers if final gcc headers are not staged yet
-    local c_inc=""
-    local cplus_inc=""
-    if [[ -f /uny/paths/include-c-base && ! -d "$build_deps/include/c++" ]]; then
-        c_inc="$(cat /uny/paths/include-c-base)"
-        cplus_inc="$(cat /uny/paths/include-cplus-base 2>/dev/null || true)"
-    fi
-
+    unset CPATH
     export build_deps
-    export CPATH="$build_deps/include${c_inc:+:$c_inc}"
-    export C_INCLUDE_PATH="$CPATH"
-    export CPLUS_INCLUDE_PATH="${cplus_inc:+$cplus_inc:}$CPATH"
+    export C_INCLUDE_PATH="$build_deps/include"
+    export CPLUS_INCLUDE_PATH="$build_deps/include"
     export LIBRARY_PATH="$build_deps/lib"
     export CMAKE_PREFIX_PATH="$build_deps"
     export PKG_CONFIG_PATH="$build_deps/share/pkgconfig:$build_deps/lib/pkgconfig"
@@ -604,16 +596,15 @@ function get_include_paths_temp {
         local c_inc cplus_inc
         c_inc="$(cat /uny/paths/include-c-base)"
         cplus_inc="$(cat /uny/paths/include-cplus-base)"
-        export CPATH="${CPATH:+$CPATH:}$c_inc"
         export C_INCLUDE_PATH="${C_INCLUDE_PATH:+$C_INCLUDE_PATH:}$c_inc"
-        export CPLUS_INCLUDE_PATH="${cplus_inc}:${CPLUS_INCLUDE_PATH:-$CPATH}"
+        export CPLUS_INCLUDE_PATH="${cplus_inc}:${CPLUS_INCLUDE_PATH}"
     fi
     set -vx
 }
 
 function get_include_paths {
     set +vx
-    echo "CPATH=$CPATH"
+    echo "C_INCLUDE_PATH=$C_INCLUDE_PATH"
     echo "CPLUS_INCLUDE_PATH=$CPLUS_INCLUDE_PATH"
     set -vx
 }
