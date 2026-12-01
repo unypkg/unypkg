@@ -303,17 +303,23 @@ function uny_stage_build_deps {
     export CFLAGS="-O2"
     export CXXFLAGS="$CFLAGS"
 
-    unset LD_LIBRARY_PATH
-    unset LD_RUN_PATH
+    export LD_LIBRARY_PATH="$build_deps/lib"
+    # shellcheck disable=SC2016
+    local origin_rpath='$ORIGIN/../dep:$ORIGIN/../lib:$ORIGIN:$ORIGIN/../../dep:$ORIGIN/../../../dep:$ORIGIN/../../../../dep:$ORIGIN/../../lib:$ORIGIN/../../../lib:$ORIGIN/../../../../lib'
+    export LD_RUN_PATH="$origin_rpath"
 
     local glibc_ld
     glibc_ld="$(uny_glibc_ld 2>/dev/null || true)"
-    # Use concrete build_deps RPATH at build time because GNU Make eats $O in $ORIGIN;
-    # uny_finalize_pkg patches every installed ELF to relative $ORIGIN/... RPATH via patchelf.
+    # GCC reads $LIBRARY_PATH/specs directly without Make/shell $ORIGIN mangling,
+    # libtool flag stripping, or post-build binary rewriting.
     if [[ -n "$glibc_ld" ]]; then
-        export ldflags="-Wl,-rpath=${build_deps}/lib -Wl,--dynamic-linker=${glibc_ld}"
+        printf '*link:\n+ %%{!r:%%{!static:%%{!static-pie:-rpath %s}}} %%{!r:%%{!static:%%{!static-pie:%%{!shared:%%{!nostdlib:-dynamic-linker %s}}}}}\n' \
+            "$origin_rpath" "$glibc_ld" >"$build_deps/lib/specs"
+        export ldflags="-Wl,--dynamic-linker=${glibc_ld}"
     else
-        export ldflags="-Wl,-rpath=${build_deps}/lib"
+        printf '*link:\n+ %%{!r:%%{!static:%%{!static-pie:-rpath %s}}}\n' \
+            "$origin_rpath" >"$build_deps/lib/specs"
+        export ldflags=""
     fi
     export LDFLAGS="$ldflags"
 
@@ -357,49 +363,10 @@ function uny_is_elf {
     [[ "$magic" == "7f454c46" ]]
 }
 
-function uny_relative_dep_rpath {
-    local pkgdir="$1"
-    local elffile="$2"
-    local rel="${elffile#"$pkgdir/"}"
-    local dirpart
-    dirpart="$(dirname "$rel")"
-    if [[ "$dirpart" == "." ]]; then
-        # shellcheck disable=SC2016
-        printf '$ORIGIN/dep:$ORIGIN/lib\n'
-        return
-    fi
-    local depth=1
-    local slash_only="${dirpart//[^\/]/}"
-    depth=$((depth + ${#slash_only}))
-    local prefix=""
-    local i
-    for ((i = 0; i < depth; i++)); do
-        prefix="../${prefix}"
-    done
-    # shellcheck disable=SC2016
-    printf '$ORIGIN/%sdep:$ORIGIN/%slib:$ORIGIN\n' "$prefix" "$prefix"
-}
-
-# Run patchelf with given flags on target file, retrying via temp copy on ETXTBSY (e.g. patchelf updating itself)
-function uny_patchelf_apply {
-    local f="$1"
-    shift
-    if patchelf "$@" "$f" 2>/dev/null; then
-        return 0
-    fi
-    local tmp="${f}.patchelf.tmp"
-    if cp -a "$f" "$tmp" 2>/dev/null && patchelf "$@" "$tmp" 2>/dev/null; then
-        mv -f "$tmp" "$f" 2>/dev/null || rm -f "$tmp"
-    else
-        rm -f "$tmp"
-    fi
-}
-
 # Finalize a built package in /uny/pkg/<pkgname>/<pkgver_rev>:
 # - Consolidate sbin -> bin
 # - Strip unneeded symbols from ELFs
 # - Populate dep/ symlinks from $build_deps/lib (or /uny/pkg) for all DT_NEEDED libs
-# - Normalize nested ELF RPATHs if patchelf is installed
 # - Write meta/rdep and clean /uny/build/<pkgname>
 function uny_finalize_pkg {
     local name="${1:-$pkgname}"
@@ -414,30 +381,12 @@ function uny_finalize_pkg {
 
     local -A needed_sonames=()
     local f soname
-    local glibc_ld=""
-    glibc_ld="$(uny_glibc_ld 2>/dev/null || true)"
 
     while IFS= read -r -d '' f; do
         uny_is_elf "$f" || continue
 
         # Strip debug symbols safely
         strip --strip-unneeded "$f" 2>/dev/null || true
-
-        # Ensure every ELF has the expected relative dep/lib RPATH and Stage 2 PT_INTERP if patchelf is available
-        if command -v patchelf >/dev/null 2>&1; then
-            local target_rpath current_rpath current_interp
-            target_rpath="$(uny_relative_dep_rpath "$pkgdir" "$f")"
-            current_rpath="$(patchelf --print-rpath "$f" 2>/dev/null || true)"
-            if [[ "$current_rpath" != "$target_rpath" ]]; then
-                uny_patchelf_apply "$f" --set-rpath "$target_rpath"
-            fi
-            if [[ "$name" != "glibc" && -n "$glibc_ld" ]]; then
-                current_interp="$(patchelf --print-interpreter "$f" 2>/dev/null || true)"
-                if [[ -n "$current_interp" && "$current_interp" != "$glibc_ld" ]]; then
-                    uny_patchelf_apply "$f" --set-interpreter "$glibc_ld"
-                fi
-            fi
-        fi
 
         # Collect direct DT_NEEDED sonames
         if command -v readelf >/dev/null 2>&1; then
