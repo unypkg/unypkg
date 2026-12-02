@@ -232,6 +232,11 @@ function uny_link_dir_entries {
 # If no deps are given, stages only glibc and gcc (when installed).
 # Passing "@all" stages every installed package (transitional fallback).
 function uny_stage_build_deps {
+    local had_x=0 had_v=0
+    [[ $- == *x* ]] && had_x=1
+    [[ $- == *v* ]] && had_v=1
+    set +vx
+
     local name="${1:-$pkgname}"
     shift || true
 
@@ -339,6 +344,9 @@ function uny_stage_build_deps {
         new_path="${new_path:+$new_path:}$(cat /uny/paths/bin)"
     fi
     export PATH="${new_path:+$new_path:}/usr/bin:/bin:/usr/sbin:/sbin"
+    echo "Staged build deps for $name: ${staged_bdeps[*]:-none}"
+    [[ $had_v -eq 1 ]] && set -v
+    [[ $had_x -eq 1 ]] && set -x
 }
 
 function uny_consolidate_sbin {
@@ -379,6 +387,11 @@ function uny_finalize_pkg {
     local build_deps="/uny/build/$name/deps"
 
     [[ -d "$pkgdir" ]] || return 1
+
+    local had_x=0 had_v=0
+    [[ $- == *x* ]] && had_x=1
+    [[ $- == *v* ]] && had_v=1
+    set +vx
 
     uny_consolidate_sbin "$pkgdir"
     mkdir -p "$pkgdir/dep" "$pkgdir/meta"
@@ -504,6 +517,8 @@ function uny_finalize_pkg {
 
     rm -rf "/uny/build/$name"
     unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH LD_RUN_PATH LD_LIBRARY_PATH LDFLAGS ldflags CFLAGS CXXFLAGS CMAKE_PREFIX_PATH PKG_CONFIG_PATH PKG_CONFIG_LIBDIR manual_deps
+    [[ $had_v -eq 1 ]] && set -v
+    [[ $had_x -eq 1 ]] && set -x
 }
 
 #############################################################################################################################
