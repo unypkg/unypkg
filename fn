@@ -151,7 +151,7 @@ function check_if_newer_version {
         old_commit_id=""
         uny_build_date_seconds_old=0
     fi
-    [[ $latest_commit_id == "" ]] && latest_commit_id="$latest_ver"
+    [[ -z "${latest_commit_id:-}" ]] && latest_commit_id="$latest_ver"
 
     if [[ "$latest_commit_id" != "$old_commit_id" && "$uny_build_date_seconds_now" -gt "${uny_build_date_seconds_old:-0}" ]]; then
         echo "newer" >release-"$pkgname"
@@ -169,8 +169,8 @@ function version_details {
 }
 
 function archiving_source {
-    [[ -z $pkg_git_repo_dir ]] && pkg_git_repo_dir="$pkgname"
-    [[ -z $keep_git_dir ]] && rm -rf "$pkg_git_repo_dir"/.git "$pkg_git_repo_dir"/.git*
+    [[ -z "${pkg_git_repo_dir:-}" ]] && pkg_git_repo_dir="$pkgname"
+    [[ -z "${keep_git_dir:-}" ]] && rm -rf "$pkg_git_repo_dir"/.git "$pkg_git_repo_dir"/.git*
     [[ -d "$pkgname-$latest_ver" ]] && rm -rf "$pkgname-$latest_ver"
     mv -v "$pkg_git_repo_dir" "$pkgname-$latest_ver"
     if [[ "${UNY_ARCHIVE_FORMAT:-xz}" == "zst" ]]; then
@@ -806,11 +806,11 @@ function uny_pack_split_fruits {
     rm -rf "$work_dir"
 }
 
-if [[ $x == "yes" ]]; then
+if [[ "${x:-}" == "yes" ]]; then
     set -x
     x=""
 fi
-if [[ $v == "yes" ]]; then
+if [[ "${v:-}" == "yes" ]]; then
     set -v
     v=""
 fi
