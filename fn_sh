@@ -50,34 +50,9 @@ uny_ensure_index() {
 get_pkg_from_tree_index() {
     [ -s /uny/cache/fruits.json ] || return 1
     command -v python3 >/dev/null 2>&1 || return 1
-    idx_res="$(python3 - /uny/cache/fruits.json "$pkg" "${pkgveropt:-}" <<'PYEOF'
-import json, sys
-
-idx_path, pkg, ver_prefix = sys.argv[1], sys.argv[2], sys.argv[3]
-try:
-    with open(idx_path, encoding="utf-8") as fh:
-        data = json.load(fh)
-except Exception:
-    sys.exit(1)
-
-versions = data.get("packages", {}).get(pkg, {})
-if not versions:
-    sys.exit(1)
-
-candidates = [v for v in versions if not ver_prefix or v.startswith(ver_prefix)]
-if not candidates:
-    sys.exit(1)
-
-def ver_key(v):
-    parts = []
-    for tok in v.replace("-", ".").split("."):
-        parts.append((0, int(tok)) if tok.isdigit() else (1, tok))
-    return parts
-
-best = sorted(candidates, key=ver_key)[-1]
-print(best)
-PYEOF
-)" || return 1
+    lookup_bin="${unypkg_install_dir:-/uny/pkg/unypkg}/bin/uny-index-lookup"
+    [ -x "$lookup_bin" ] || return 1
+    idx_res="$("$lookup_bin" /uny/cache/fruits.json "$pkg" "${pkgveropt:-}")" || return 1
     [ -n "$idx_res" ] || return 1
     pkgver="$idx_res"
     pkg_release="${pkg}-${pkgver}"
