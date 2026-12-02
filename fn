@@ -1,164 +1,329 @@
-#!/usr/bin/env bash
-# shellcheck disable=SC1091,SC2154,SC2086
+#!/usr/bin/env sh
+# shellcheck disable=2034,2154
 
-# Core runtime/package-manager helpers for unypkg (package lookup, ELF check,
-# and generation materialization). Build/packaging logic lives in unypkg/tree/tend/pollinate.sh.
+# Unified POSIX sh runtime library for unypkg (unyp, inst, and base/tree helpers).
 
-shopt -s extglob nullglob
-
-saved_shell_opts="$-"
-if [[ $saved_shell_opts == *"x"* ]]; then
-    x=yes
-fi
-if [[ $saved_shell_opts == *"v"* ]]; then
-    v=yes
-fi
-set +vx
-
-function uny_latest_pkg_dir {
-    local name="$1"
-    local dirs=(/uny/pkg/"$name"/*)
-    if [[ ${#dirs[@]} -eq 0 ]]; then
-        return 1
-    fi
-    printf '%s\n' "${dirs[@]}" | sort -V | tail -n 1
+uny_latest_pkg_dir() {
+    [ -d "/uny/pkg/$1" ] || return 1
+    _dir="$(find "/uny/pkg/$1" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1)"
+    [ -n "$_dir" ] || return 1
+    printf '%s\n' "$_dir"
 }
 
-function uny_latest_pkg_ver {
-    local dir
-    dir="$(uny_latest_pkg_dir "$1")" || return 1
-    basename "$dir"
+uny_latest_pkg_ver() {
+    _dir="$(uny_latest_pkg_dir "$1")" || return 1
+    basename "$_dir"
 }
 
-function uny_glibc_ld {
-    local glibc_dir
-    glibc_dir="$(uny_latest_pkg_dir glibc)" || return 1
-    local ld_path="${glibc_dir}/lib/ld-linux-x86-64.so.2"
-    if [[ -e "$ld_path" ]]; then
-        printf '%s\n' "$ld_path"
-    fi
+uny_glibc_ld() {
+    _glibc_dir="$(uny_latest_pkg_dir glibc)" || return 1
+    _ld_path="${_glibc_dir}/lib/ld-linux-x86-64.so.2"
+    [ -e "$_ld_path" ] && printf '%s\n' "$_ld_path"
 }
 
-function uny_consolidate_sbin {
-    local pkgdir="$1"
-    if [[ -d "$pkgdir/sbin" && ! -L "$pkgdir/sbin" ]]; then
-        mkdir -p "$pkgdir/bin"
-        local entry base
-        for entry in "$pkgdir/sbin"/*; do
-            [[ -e "$entry" || -L "$entry" ]] || continue
-            base="$(basename "$entry")"
-            if [[ ! -e "$pkgdir/bin/$base" && ! -L "$pkgdir/bin/$base" ]]; then
-                mv -f "$entry" "$pkgdir/bin/$base"
+uny_consolidate_sbin() {
+    _pkgdir="$1"
+    if [ -d "$_pkgdir/sbin" ] && [ ! -L "$_pkgdir/sbin" ]; then
+        mkdir -p "$_pkgdir/bin"
+        for _entry in "$_pkgdir/sbin"/*; do
+            [ -e "$_entry" ] || [ -L "$_entry" ] || continue
+            _base="$(basename "$_entry")"
+            if [ ! -e "$_pkgdir/bin/$_base" ] && [ ! -L "$_pkgdir/bin/$_base" ]; then
+                mv -f "$_entry" "$_pkgdir/bin/$_base"
             else
-                rm -f "$entry"
+                rm -f "$_entry"
             fi
         done
-        rmdir "$pkgdir/sbin" 2>/dev/null || rm -rf "$pkgdir/sbin"
+        rmdir "$_pkgdir/sbin" 2>/dev/null || rm -rf "$_pkgdir/sbin"
     fi
 }
 
-function uny_is_elf {
-    local f="$1"
-    [[ ! -L "$f" && -f "$f" ]] || return 1
-    local magic
-    magic="$(od -An -N4 -tx1 "$f" 2>/dev/null | tr -d ' \n')"
-    [[ "$magic" == "7f454c46" ]]
+uny_is_elf() {
+    _f="$1"
+    [ ! -L "$_f" ] && [ -f "$_f" ] || return 1
+    _magic="$(od -An -N4 -tx1 "$_f" 2>/dev/null | tr -d ' \n')"
+    [ "$_magic" = "7f454c46" ]
 }
 
-function uny_nux_path {
+uny_nux_path() {
     # Inside chroot /uny, /uny/pkg is a symlink -> /pkg; on host, /uny/pkg is a real directory
-    if [[ -L /uny/pkg ]]; then
+    if [ -L /uny/pkg ]; then
         printf '/nux\n'
     else
         printf '/uny/nux\n'
     fi
 }
 
-function uny_atomic_switch_gen {
-    local target_gen="$1"
-    if [[ ! -d "/uny/ver/$target_gen" ]]; then
-        echo "Generation /uny/ver/$target_gen does not exist." >&2
+uny_atomic_switch_gen() {
+    _target_gen="$1"
+    if [ ! -d "/uny/ver/$_target_gen" ]; then
+        echo "Generation /uny/ver/$_target_gen does not exist." >&2
         return 1
     fi
-    local nux_link
-    nux_link="$(uny_nux_path)"
-    ln -sfn "/uny/ver/${target_gen}" "${nux_link}.tmp"
-    mv -Tf "${nux_link}.tmp" "${nux_link}"
+    _nux_link="$(uny_nux_path)"
+    ln -sfn "/uny/ver/${_target_gen}" "${_nux_link}.tmp"
+    mv -Tf "${_nux_link}.tmp" "${_nux_link}"
 }
 
-function uny_materialize_generation {
-    local gen_name="$1"
-    local manifest_file="${2:-/uny/ver/manifest}"
-    local local_file="${3:-/uny/ver/local}"
-    local tmp_gen="/uny/ver/${gen_name}.tmp.$$"
+uny_materialize_generation() {
+    _gen_name="$1"
+    _manifest_file="${2:-/uny/ver/manifest}"
+    _local_file="${3:-/uny/ver/local}"
+    _tmp_gen="/uny/ver/${_gen_name}.tmp.$$"
 
-    rm -rf "$tmp_gen"
-    mkdir -p "$tmp_gen/bin"
+    rm -rf "$_tmp_gen"
+    mkdir -p "$_tmp_gen/bin"
 
-    local -A excluded_pkgs=()
-    local -a added_specs=()
-    if [[ -f "$local_file" ]]; then
-        local op spec
-        while read -r op spec; do
-            [[ -z "$op" || "$op" == \#* ]] && continue
-            case "$op" in
-            -) excluded_pkgs["${spec#unypkg/}"]=1 ;;
-            +) added_specs+=("${spec#unypkg/}") ;;
+    _excl_file="${_tmp_gen}/.excl"
+    _specs_file="${_tmp_gen}/.specs"
+    : >"$_excl_file"
+    : >"$_specs_file"
+
+    if [ -f "$_local_file" ]; then
+        while read -r _op _spec _rest; do
+            case "$_op" in
+            "" | \#*) continue ;;
+            -) printf '%s\n' "${_spec#unypkg/}" >>"$_excl_file" ;;
+            +)
+                _rel="${_spec#unypkg/}"
+                case "$_rel" in
+                */*)
+                    _name="${_rel%%/*}"
+                    _prefix="${_rel#*/}"
+                    _best="$(find "/uny/pkg/$_name" -mindepth 1 -maxdepth 1 -type d -name "${_prefix}*" -exec basename {} \; 2>/dev/null | sort -V | tail -n 1)"
+                    [ -n "$_best" ] && printf '%s\n' "${_name}/${_best}" >>"$_specs_file"
+                    ;;
+                *)
+                    _best="$(uny_latest_pkg_ver "$_rel" 2>/dev/null || true)"
+                    [ -n "$_best" ] && printf '%s\n' "${_rel}/${_best}" >>"$_specs_file"
+                    ;;
+                esac
+                ;;
             esac
-        done <"$local_file"
+        done <"$_local_file"
     fi
 
-    local -a active_specs=()
-    if [[ -f "$manifest_file" ]]; then
-        local line rel_spec excl
-        while read -r line; do
-            [[ -z "$line" || "$line" == \#* ]] && continue
-            rel_spec="${line#unypkg/}"
-            local skip=0
-            for excl in "${!excluded_pkgs[@]}"; do
-                if [[ "$rel_spec" == "$excl" || "$rel_spec" == "$excl/"* ]]; then
-                    skip=1
-                    break
-                fi
-            done
-            [[ $skip -eq 0 ]] && active_specs+=("$rel_spec")
-        done <"$manifest_file"
+    if [ -f "$_manifest_file" ]; then
+        awk '
+            NR == FNR {
+                if ($0 != "") excl[$0] = 1
+                next
+            }
+            /^[[:space:]]*$/ || /^[[:space:]]*#/ { next }
+            {
+                rel = $1
+                sub(/^unypkg\//, "", rel)
+                skip = 0
+                for (e in excl) {
+                    if (rel == e || index(rel, e "/") == 1) {
+                        skip = 1
+                        break
+                    }
+                }
+                if (!skip) print rel
+            }
+        ' "$_excl_file" "$_manifest_file" >>"$_specs_file"
     fi
 
-    for spec in "${added_specs[@]}"; do
-        local name prefix best
-        if [[ "$spec" == */* ]]; then
-            name="${spec%%/*}"
-            prefix="${spec#*/}"
-            best="$(printf '%s\n' /uny/pkg/"$name"/"$prefix"* 2>/dev/null | xargs -r -n1 basename 2>/dev/null | sort -V | tail -n 1)"
-            [[ -n "$best" ]] && active_specs+=("$name/$best")
+    while IFS= read -r _rel_spec; do
+        [ -n "$_rel_spec" ] || continue
+        _pkg_dir="/uny/pkg/$_rel_spec"
+        [ -d "$_pkg_dir/bin" ] || continue
+        for _item in "$_pkg_dir/bin"/*; do
+            [ -e "$_item" ] || [ -L "$_item" ] || continue
+            _bname="$(basename "$_item")"
+            ln -sfn "$_item" "$_tmp_gen/bin/$_bname"
+        done
+    done <"$_specs_file"
+
+    rm -f "$_excl_file" "$_specs_file"
+    rm -rf "/uny/ver/${_gen_name}"
+    mv -Tf "$_tmp_gen" "/uny/ver/${_gen_name}"
+    uny_atomic_switch_gen "$_gen_name"
+}
+
+update_unypkg() {
+    echo "Updating the unypkg script."
+    ref="${UNY_UNYPKG_REF:-release}"
+    cd "$unypkg_install_dir" || exit 1
+    wget -q "https://github.com/unypkg/unypkg/archive/refs/heads/${ref}.tar.gz" -O- | tar xz
+    update_success="$?"
+    cp -a "unypkg-${ref}"/* .
+    rm -rf "unypkg-${ref}"
+    chmod +x "$unypkg_install_dir"/bin/unyp "$unypkg_install_dir"/bin/unyc
+    ln -sf "$unypkg_install_dir"/bin/unyp /bin/unyp
+    ln -sf "$unypkg_install_dir"/bin/unyc /bin/unyc
+    if [ "$update_success" = 0 ]; then
+        echo "Successfully updated unypkg."
+    else
+        echo "Something went wrong, unypkg did not update right."
+        exit 1
+    fi
+}
+
+uny_refresh_index() {
+    index_url="https://raw.githubusercontent.com/${UNY_TREE_REPO:-unypkg/tree}/${UNY_TREE_REF:-main}/harvest/fruits.idx"
+    mkdir -p /uny/cache
+    tmp_idx="/uny/cache/fruits.idx.tmp.$$"
+    if wget -q "$index_url" -O "$tmp_idx" 2>/dev/null && [ -s "$tmp_idx" ]; then
+        mv -f "$tmp_idx" /uny/cache/fruits.idx
+        return 0
+    fi
+    rm -f "$tmp_idx"
+    return 1
+}
+
+uny_ensure_index() {
+    ttl="${UNY_INDEX_TTL:-300}"
+    if [ ! -s /uny/cache/fruits.idx ]; then
+        uny_refresh_index || return 1
+        return 0
+    fi
+    if [ "$ttl" -gt 0 ] 2>/dev/null; then
+        now_ts="$(date +%s)"
+        file_ts="$(stat -c %Y /uny/cache/fruits.idx 2>/dev/null || echo 0)"
+        if [ $((now_ts - file_ts)) -gt "$ttl" ]; then
+            uny_refresh_index || true
+        fi
+    fi
+}
+
+get_pkg_from_tree_index() {
+    [ -s /uny/cache/fruits.idx ] || return 1
+    # fruits.idx stanzas are pre-sorted ascending by version; last matching V: is newest
+    idx_res="$(awk -v pkg="$pkg" -v pfx="${pkgveropt:-}" '
+        BEGIN { RS=""; FS="\n" }
+        {
+            p=""; v=""; u=""
+            for (i = 1; i <= NF; i++) {
+                if (substr($i, 1, 2) == "P:") p = substr($i, 3)
+                else if (substr($i, 1, 2) == "V:") v = substr($i, 3)
+                else if (substr($i, 1, 2) == "U:") u = substr($i, 3)
+            }
+            if (p == pkg && v != "" && (pfx == "" || index(v, pfx) == 1)) {
+                best_v = v; best_u = u
+            }
+        }
+        END {
+            if (best_v != "") print best_v "\t" best_u
+        }
+    ' /uny/cache/fruits.idx)" || return 1
+    [ -n "$idx_res" ] || return 1
+    pkgver="$(printf '%s' "$idx_res" | cut -f1)"
+    idx_url="$(printf '%s' "$idx_res" | cut -f2)"
+    pkg_release="${pkg}-${pkgver}"
+    fruits_repo="${UNY_FRUITS_REPO:-unypkg/fruits}"
+    download_url="${idx_url:-https://github.com/${fruits_repo}/releases/download/${pkg_release}}"
+    pkg_source_layout="fruits"
+    return 0
+}
+
+get_pkg_release_version_and_download_url() {
+    pkg_source_layout="legacy"
+    if [ -z "${UNY_PKG_REPO:-}" ]; then
+        uny_ensure_index 2>/dev/null || true
+        if get_pkg_from_tree_index; then
+            return 0
+        fi
+        # Fallback: scan centralized fruits tags page (non-API HTTPS) before legacy per-pkg repo
+        fruits_repo="${UNY_FRUITS_REPO:-unypkg/fruits}"
+        fruits_tags="$(wget -q -O- "https://github.com/${fruits_repo}/tags" 2>/dev/null | grep -o "/${fruits_repo}/releases/tag/${pkg}-[^\"]*" | sed "s|/${fruits_repo}/releases/tag/${pkg}-||" | sort -uVr)"
+        if [ -n "$fruits_tags" ]; then
+            pkg_ver_match="$(echo "$fruits_tags" | grep "^${pkgveropt}" | sort -V | tail -n1 | tr -d "[:space:]")"
+            if [ -n "$pkg_ver_match" ]; then
+                pkgver="$pkg_ver_match"
+                pkg_release="${pkg}-${pkgver}"
+                download_url="https://github.com/${fruits_repo}/releases/download/${pkg_release}"
+                pkg_source_layout="fruits"
+                return 0
+            fi
+        fi
+    fi
+
+    repo_ns="${UNY_PKG_REPO:-unypkg/${pkg}}"
+    tags_page=$(wget -q -O- "https://github.com/${repo_ns}/tags")
+    git_tags="$(echo "$tags_page" | grep -o "/${repo_ns}/releases/tag/[^\"]*" | sed "s|/${repo_ns}/releases/tag/||" | sort -ur)"
+    while ! echo "$tags_page" | grep -q "There aren’t any releases here" && [ -n "$git_tags" ]; do
+        after_tag="$(echo "$git_tags" | tail -n1)"
+        tags_page=$(wget -q -O- "https://github.com/${repo_ns}/tags?after=${after_tag}")
+        if echo "$tags_page" | grep -q "/${repo_ns}/releases/tag/[^\"]*"; then
+            git_tags="$git_tags
+$(echo "$tags_page" | grep -o "/${repo_ns}/releases/tag/[^\"]*" | sed "s|/${repo_ns}/releases/tag/||" | sort -ur)"
         else
-            best="$(uny_latest_pkg_ver "$spec" 2>/dev/null || true)"
-            [[ -n "$best" ]] && active_specs+=("$spec/$best")
+            break
         fi
     done
 
-    local item bname pkg_dir
-    for rel_spec in "${active_specs[@]}"; do
-        pkg_dir="/uny/pkg/$rel_spec"
-        [[ -d "$pkg_dir/bin" ]] || continue
-        for item in "$pkg_dir/bin"/*; do
-            [[ -e "$item" || -L "$item" ]] || continue
-            bname="$(basename "$item")"
-            ln -sfn "$item" "$tmp_gen/bin/$bname"
-        done
-    done
-
-    rm -rf "/uny/ver/${gen_name}"
-    mv -Tf "$tmp_gen" "/uny/ver/${gen_name}"
-    uny_atomic_switch_gen "$gen_name"
+    pkg_version_releases="$(echo "$git_tags" | sort -uVr | grep "^$pkgveropt" | tr -d " ")"
+    pkg_release="$(echo "$pkg_version_releases" | sort -V | tail -n1 | tr -d "[:space:]")"
+    [ -z "$pkg_release" ] && echo "There is no release for the package $pkg with that version. Aborting." && return 1
+    pkgver="$(echo "$pkg_release" | sed "s|-.*$||")"
+    download_url="https://github.com/${repo_ns}/releases/download/$pkg_release"
 }
 
-if [[ "${x:-}" == "yes" ]]; then
-    set -x
-    x=""
-fi
-if [[ "${v:-}" == "yes" ]]; then
-    set -v
-    v=""
-fi
+fetch_cached_fruit() {
+    asset_name="$1"
+    cache_file="/uny/cache/pkg/${asset_name}"
+    mkdir -p /uny/cache/pkg
+    if [ ! -s "$cache_file" ]; then
+        tmp_dl="${cache_file}.tmp.$$"
+        if wget -q "${download_url}/${asset_name}" -O "$tmp_dl" 2>/dev/null && [ -s "$tmp_dl" ]; then
+            mv -f "$tmp_dl" "$cache_file"
+        else
+            rm -f "$tmp_dl"
+            return 1
+        fi
+    fi
+    return 0
+}
+
+download_and_install() {
+    echo "${print_indent}$pkg $pkg_release"
+    echo "${print_indent}  Downloading and installing..."
+    if [ "${pkg_source_layout:-legacy}" = "fruits" ]; then
+        mkdir -p "/uny/pkg/${pkg}/${pkgver}"
+        rt_asset="${pkg}-${pkgver}.tar.zst"
+        if ! fetch_cached_fruit "$rt_asset"; then
+            echo "Package installation failed (missing ${rt_asset})."
+            return 1
+        fi
+        if fetch_cached_fruit "${pkg}-${pkgver}.sha256"; then
+            (cd /uny/cache/pkg && grep " ${rt_asset}\$" "${pkg}-${pkgver}.sha256" | sha256sum -c - >/dev/null 2>&1) || {
+                echo "Checksum verification failed for ${rt_asset}."
+                rm -f "/uny/cache/pkg/${rt_asset}"
+                return 1
+            }
+        fi
+        tar --zstd -xf "/uny/cache/pkg/${rt_asset}" -C "/uny/pkg/${pkg}/${pkgver}"
+
+        want_dev="${UNY_INSTALL_DEV:-no}"
+        want_doc="${UNY_INSTALL_DOC:-no}"
+        case ",${pkgdet1:-},${pkgdet2:-},${pkgdet3:-}," in
+        *,dev,*) want_dev="yes" ;;
+        esac
+        case ",${pkgdet1:-},${pkgdet2:-},${pkgdet3:-}," in
+        *,doc,*) want_doc="yes" ;;
+        esac
+
+        if [ "$want_dev" = "yes" ] && fetch_cached_fruit "${pkg}-dev-${pkgver}.tar.zst"; then
+            tar --zstd -xf "/uny/cache/pkg/${pkg}-dev-${pkgver}.tar.zst" -C "/uny/pkg/${pkg}/${pkgver}"
+        fi
+        if [ "$want_doc" = "yes" ] && fetch_cached_fruit "${pkg}-doc-${pkgver}.tar.zst"; then
+            tar --zstd -xf "/uny/cache/pkg/${pkg}-doc-${pkgver}.tar.zst" -C "/uny/pkg/${pkg}/${pkgver}"
+        fi
+        return 0
+    fi
+
+    tmp_dir="/uny/pkg/${pkg}/.tmp-$$"
+    mkdir -p "$tmp_dir"
+    wget -q "$download_url/unypkg-$pkg.tar.xz" -O- | tar xJ -C "$tmp_dir" 2>/dev/null
+    if [ -d "$tmp_dir/$pkg/$pkgver" ]; then
+        mkdir -p "/uny/pkg/$pkg"
+        mv -Tf "$tmp_dir/$pkg/$pkgver" "/uny/pkg/$pkg/$pkgver"
+        rm -rf "$tmp_dir"
+    else
+        rm -rf "$tmp_dir"
+        echo "Package installation failed."
+        return 1
+    fi
+}

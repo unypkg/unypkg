@@ -42,8 +42,8 @@ done
 ln -sfn /nux /uny/uny/nux 2>/dev/null || true
 
 ref="${UNY_UNYPKG_REF:-release}"
-fn_sh="$(wget -q "https://raw.githubusercontent.com/unypkg/unypkg/refs/heads/${ref}/fn_sh" -O-)"
-eval "$fn_sh"
+fn_code="$(wget -q "https://raw.githubusercontent.com/unypkg/unypkg/refs/heads/${ref}/fn" -O-)"
+eval "$fn_code"
 
 if [ "$1" = "buildsys" ]; then
     echo "Downloading and installing unypkg base system."
@@ -62,8 +62,7 @@ export unypkg_install_dir=/uny/pkg/unypkg
 update_unypkg
 
 tee /uny/uny/root/.profile >/dev/null <<'EOF'
-source /uny/pkg/unypkg/fn
-uny_env_paths
+. /uny/pkg/unypkg/fn
 EOF
 
 echo

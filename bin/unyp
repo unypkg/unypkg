@@ -12,7 +12,6 @@ unypkg_install_dir="$(
 shopt -s extglob nullglob
 source "$unypkg_install_dir"/help
 source "$unypkg_install_dir"/fn
-source "$unypkg_install_dir"/fn_sh
 
 function parse_pkg_options {
     if [[ $pkgopt == *'/'* ]]; then
