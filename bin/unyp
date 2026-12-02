@@ -285,7 +285,7 @@ l | ls | list)
     list_packages "$@"
     ;;
 u | update)
-    uny_refresh_index && echo "Updated harvest index (/uny/cache/fruits.json)."
+    uny_refresh_index && echo "Updated harvest index (/uny/cache/fruits.idx)."
     ;;
 uu | upd | upduny | update-unypkg)
     update_unypkg
