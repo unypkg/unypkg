@@ -595,9 +595,13 @@ function uny_prepare_build {
     exec > >(tee "$LOG_FILE") 2>&1
     set -vx
 
-    uny_unregister_paths
     if [[ ! $dont_clean == yes ]]; then
-        rm -rf /uny/pkg/"$pkgname"/"$pkgver"
+        # Preserve an already-installed package (has meta/rdep) during rebuild so
+        # base/toolchain binaries (e.g. gcc/cc1, zstd) keep their runtime deps.
+        if [[ -d /uny/pkg/"$pkgname"/"$pkgver" && ! -f /uny/pkg/"$pkgname"/"$pkgver"/meta/rdep ]]; then
+            uny_unregister_paths
+            rm -rf /uny/pkg/"$pkgname"/"$pkgver"
+        fi
         rm -rf /sources/"$pkgname"*"$upstream_ver"
     fi
     cd /sources || exit 1

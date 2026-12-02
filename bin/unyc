@@ -10,6 +10,9 @@ Mounting virtual file systems and entering uny's chroot
 #######################################################
 
 EOF
+mkdir -p /uny/tmp
+chmod 1777 /uny/tmp
+
 mount --bind /dev /uny/dev
 mount --bind /dev/pts /uny/dev/pts
 mount -t proc proc /uny/proc
