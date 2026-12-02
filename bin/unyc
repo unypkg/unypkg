@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/usr/bin/env sh
 # shellcheck disable=SC1091
 
 cat <<EOF
@@ -53,5 +53,5 @@ EOF
 
 mountpoint -q /uny/dev/shm && umount /uny/dev/shm || true
 umount /uny/dev/pts || true
-umount /uny/{sys,proc,run,dev} || true
+umount /uny/sys /uny/proc /uny/run /uny/dev || true
 exit "$chroot_rc"
