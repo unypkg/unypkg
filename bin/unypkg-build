@@ -82,7 +82,7 @@ source "$recipe_file"
 if [[ -n "${UNY_BDEPS[*]:-}" ]] && command -v unyp >/dev/null 2>&1; then
     declare -a missing_deps=()
     for dep in "${UNY_BDEPS[@]}"; do
-        [[ -d "/uny/pkg/$dep" ]] || missing_deps+=("$dep")
+        [[ -d "/uny/pkg/$dep" ]] || missing_deps+=("${dep}/latest/dev")
     done
     if [[ ${#missing_deps[@]} -gt 0 ]]; then
         unyp install "${missing_deps[@]}"
@@ -152,13 +152,22 @@ for elf in /uny/pkg/"$pkgname"/*/{bin,lib}/*; do
 done
 UNYVERIFY
 
-if [[ -n "${UNY_ARTIFACT_DIR:-}" ]]; then
-    mkdir -p "$UNY_ARTIFACT_DIR"
-    pkg_built_dir="$(find /uny/pkg/"$pkgname" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
-    if [[ -n "$pkg_built_dir" ]]; then
-        pkg_built_ver="$(basename "$pkg_built_dir")"
-        tar --zstd -cpf "${UNY_ARTIFACT_DIR}/unypkg-${pkgname}-${pkg_built_ver}.tar.zst" -C /uny/pkg/"$pkgname" "$pkg_built_ver"
-        cp -a /uny/uny/build/logs/"${pkgname}"-*.log "$UNY_ARTIFACT_DIR/" 2>/dev/null || true
+pkg_built_dir="$(find /uny/pkg/"$pkgname" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+if [[ -n "$pkg_built_dir" ]]; then
+    pkg_built_ver="$(basename "$pkg_built_dir")"
+    fruits_out_dir="${UNY_ARTIFACT_DIR:-/tmp/uny-fruits-out}"
+    mkdir -p "$fruits_out_dir"
+    uny_pack_split_fruits "$pkgname" "$pkg_built_ver" "$fruits_out_dir"
+    cp -a /uny/uny/build/logs/"${pkgname}"-*.log "$fruits_out_dir/" 2>/dev/null || true
+
+    if [[ "${UNY_PUBLISH_FRUITS:-no}" == "yes" && -n "${GH_TOKEN:-}" ]]; then
+        fruits_repo="${UNY_FRUITS_REPO:-unypkg/fruits}"
+        release_tag="${pkgname}-${pkg_built_ver}"
+        release_flags=(--generate-notes)
+        [[ "$UNY_TEST_MODE" == "yes" ]] && release_flags+=(--prerelease)
+        gh -R "$fruits_repo" release delete "$release_tag" -y >/dev/null 2>&1 || true
+        gh -R "$fruits_repo" release create "$release_tag" "${release_flags[@]}" \
+            "$fruits_out_dir/${pkgname}"-*.tar.zst "$fruits_out_dir/${pkgname}-${pkg_built_ver}.sha256"
     fi
 fi
 

@@ -284,6 +284,9 @@ l | ls | list)
     shift
     list_packages "$@"
     ;;
+u | update)
+    uny_refresh_index && echo "Updated package index (/uny/cache/index.json)."
+    ;;
 uu | upd | upduny | update-unypkg)
     update_unypkg
     exit 0

@@ -748,6 +748,64 @@ function uny_materialize_generation {
     uny_atomic_switch_gen "$gen_name"
 }
 
+# Split /uny/pkg/<name>/<ver_rev> into runtime, -dev, and -doc .tar.zst archives
+# Usage: uny_pack_split_fruits <pkgname> <ver_rev> <output_dir>
+function uny_pack_split_fruits {
+    local name="$1"
+    local ver_rev="$2"
+    local out_dir="$3"
+    local src_dir="/uny/pkg/$name/$ver_rev"
+    [[ -d "$src_dir" ]] || return 1
+
+    mkdir -p "$out_dir"
+    local work_dir
+    work_dir="$(mktemp -d)"
+
+    local rt_root="$work_dir/rt"
+    local dev_root="$work_dir/dev"
+    local doc_root="$work_dir/doc"
+    mkdir -p "$rt_root" "$dev_root" "$doc_root"
+
+    local f rel bucket dst_root
+    while IFS= read -r -d '' f; do
+        rel="${f#"$src_dir/"}"
+        bucket="rt"
+        case "$rel" in
+        include | include/* | lib/pkgconfig | lib/pkgconfig/* | share/pkgconfig | share/pkgconfig/* | share/aclocal | share/aclocal/* | lib/cmake | lib/cmake/* | lib/*.a | lib/*.la)
+            bucket="dev"
+            ;;
+        share/man | share/man/* | share/doc | share/doc/* | share/info | share/info/*)
+            bucket="doc"
+            ;;
+        esac
+        dst_root="$rt_root"
+        [[ "$bucket" == "dev" ]] && dst_root="$dev_root"
+        [[ "$bucket" == "doc" ]] && dst_root="$doc_root"
+        mkdir -p "$(dirname "$dst_root/$rel")"
+        cp -a "$f" "$dst_root/$rel"
+    done < <(find "$src_dir" -mindepth 1 \( -type f -o -type l \) -print0)
+
+    local -a produced=()
+    tar --zstd -cpf "$out_dir/${name}-${ver_rev}.tar.zst" -C "$rt_root" .
+    produced+=("${name}-${ver_rev}.tar.zst")
+
+    if find "$dev_root" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
+        tar --zstd -cpf "$out_dir/${name}-dev-${ver_rev}.tar.zst" -C "$dev_root" .
+        produced+=("${name}-dev-${ver_rev}.tar.zst")
+    fi
+
+    if find "$doc_root" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
+        tar --zstd -cpf "$out_dir/${name}-doc-${ver_rev}.tar.zst" -C "$doc_root" .
+        produced+=("${name}-doc-${ver_rev}.tar.zst")
+    fi
+
+    (
+        cd "$out_dir" || exit 1
+        sha256sum "${produced[@]}" >"${name}-${ver_rev}.sha256"
+    )
+    rm -rf "$work_dir"
+}
+
 if [[ $x == "yes" ]]; then
     set -x
     x=""

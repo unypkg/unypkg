@@ -20,7 +20,95 @@ update_unypkg() {
     fi
 }
 
+uny_refresh_index() {
+    index_url="https://raw.githubusercontent.com/${UNY_TREE_REPO:-unypkg/tree}/${UNY_TREE_REF:-main}/index/packages.json"
+    mkdir -p /uny/cache
+    tmp_idx="/uny/cache/index.json.tmp.$$"
+    if wget -q "$index_url" -O "$tmp_idx" 2>/dev/null && [ -s "$tmp_idx" ]; then
+        mv -f "$tmp_idx" /uny/cache/index.json
+        return 0
+    fi
+    rm -f "$tmp_idx"
+    return 1
+}
+
+uny_ensure_index() {
+    ttl="${UNY_INDEX_TTL:-300}"
+    if [ ! -s /uny/cache/index.json ]; then
+        uny_refresh_index || return 1
+        return 0
+    fi
+    if [ "$ttl" -gt 0 ] 2>/dev/null; then
+        now_ts="$(date +%s)"
+        file_ts="$(stat -c %Y /uny/cache/index.json 2>/dev/null || echo 0)"
+        if [ $((now_ts - file_ts)) -gt "$ttl" ]; then
+            uny_refresh_index || true
+        fi
+    fi
+}
+
+get_pkg_from_tree_index() {
+    [ -s /uny/cache/index.json ] || return 1
+    command -v python3 >/dev/null 2>&1 || return 1
+    idx_res="$(python3 - /uny/cache/index.json "$pkg" "${pkgveropt:-}" <<'PYEOF'
+import json, sys
+
+idx_path, pkg, ver_prefix = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    with open(idx_path, encoding="utf-8") as fh:
+        data = json.load(fh)
+except Exception:
+    sys.exit(1)
+
+versions = data.get("packages", {}).get(pkg, {})
+if not versions:
+    sys.exit(1)
+
+candidates = [v for v in versions if not ver_prefix or v.startswith(ver_prefix)]
+if not candidates:
+    sys.exit(1)
+
+def ver_key(v):
+    parts = []
+    for tok in v.replace("-", ".").split("."):
+        parts.append((0, int(tok)) if tok.isdigit() else (1, tok))
+    return parts
+
+best = sorted(candidates, key=ver_key)[-1]
+print(best)
+PYEOF
+)" || return 1
+    [ -n "$idx_res" ] || return 1
+    pkgver="$idx_res"
+    pkg_release="${pkg}-${pkgver}"
+    fruits_repo="${UNY_FRUITS_REPO:-unypkg/fruits}"
+    download_url="https://github.com/${fruits_repo}/releases/download/${pkg_release}"
+    pkg_source_layout="fruits"
+    return 0
+}
+
 get_pkg_release_version_and_download_url() {
+    pkg_source_layout="legacy"
+    if [ -z "${UNY_PKG_REPO:-}" ]; then
+        uny_ensure_index 2>/dev/null || true
+        if get_pkg_from_tree_index; then
+            return 0
+        fi
+        # Fallback: scan centralized fruits tags page (non-API HTTPS) before legacy per-pkg repo
+        fruits_repo="${UNY_FRUITS_REPO:-unypkg/fruits}"
+        fruits_tags="$(wget -q -O- "https://github.com/${fruits_repo}/tags" 2>/dev/null | grep -o "/${fruits_repo}/releases/tag/${pkg}-[^\"]*" | sed "s|/${fruits_repo}/releases/tag/${pkg}-||" | sort -uVr)"
+        if [ -n "$fruits_tags" ]; then
+            pkg_ver_match="$(echo "$fruits_tags" | grep "^${pkgveropt}" | sort -V | tail -n1 | tr -d "[:space:]")"
+            if [ -n "$pkg_ver_match" ]; then
+                pkgver="$pkg_ver_match"
+                pkg_release="${pkg}-${pkgver}"
+                download_url="https://github.com/${fruits_repo}/releases/download/${pkg_release}"
+                pkg_source_layout="fruits"
+                return 0
+            fi
+        fi
+    fi
+
     repo_ns="${UNY_PKG_REPO:-unypkg/${pkg}}"
     tags_page=$(wget -q -O- "https://github.com/${repo_ns}/tags")
     git_tags="$(echo "$tags_page" | grep -o "/${repo_ns}/releases/tag/[^\"]*" | sed "s|/${repo_ns}/releases/tag/||" | sort -ur)"
@@ -42,9 +130,59 @@ $(echo "$tags_page" | grep -o "/${repo_ns}/releases/tag/[^\"]*" | sed "s|/${repo
     download_url="https://github.com/${repo_ns}/releases/download/$pkg_release"
 }
 
+fetch_cached_fruit() {
+    asset_name="$1"
+    cache_file="/uny/cache/pkg/${asset_name}"
+    mkdir -p /uny/cache/pkg
+    if [ ! -s "$cache_file" ]; then
+        tmp_dl="${cache_file}.tmp.$$"
+        if wget -q "${download_url}/${asset_name}" -O "$tmp_dl" 2>/dev/null && [ -s "$tmp_dl" ]; then
+            mv -f "$tmp_dl" "$cache_file"
+        else
+            rm -f "$tmp_dl"
+            return 1
+        fi
+    fi
+    return 0
+}
+
 download_and_install() {
     echo "${print_indent}$pkg $pkg_release"
     echo "${print_indent}  Downloading and installing..."
+    if [ "${pkg_source_layout:-legacy}" = "fruits" ]; then
+        mkdir -p "/uny/pkg/${pkg}/${pkgver}"
+        rt_asset="${pkg}-${pkgver}.tar.zst"
+        if ! fetch_cached_fruit "$rt_asset"; then
+            echo "Package installation failed (missing ${rt_asset})."
+            return 1
+        fi
+        if fetch_cached_fruit "${pkg}-${pkgver}.sha256"; then
+            (cd /uny/cache/pkg && grep " ${rt_asset}\$" "${pkg}-${pkgver}.sha256" | sha256sum -c - >/dev/null 2>&1) || {
+                echo "Checksum verification failed for ${rt_asset}."
+                rm -f "/uny/cache/pkg/${rt_asset}"
+                return 1
+            }
+        fi
+        tar --zstd -xf "/uny/cache/pkg/${rt_asset}" -C "/uny/pkg/${pkg}/${pkgver}"
+
+        want_dev="${UNY_INSTALL_DEV:-no}"
+        want_doc="${UNY_INSTALL_DOC:-no}"
+        case ",${pkgdet1:-},${pkgdet2:-},${pkgdet3:-}," in
+        *,dev,*) want_dev="yes" ;;
+        esac
+        case ",${pkgdet1:-},${pkgdet2:-},${pkgdet3:-}," in
+        *,doc,*) want_doc="yes" ;;
+        esac
+
+        if [ "$want_dev" = "yes" ] && fetch_cached_fruit "${pkg}-dev-${pkgver}.tar.zst"; then
+            tar --zstd -xf "/uny/cache/pkg/${pkg}-dev-${pkgver}.tar.zst" -C "/uny/pkg/${pkg}/${pkgver}"
+        fi
+        if [ "$want_doc" = "yes" ] && fetch_cached_fruit "${pkg}-doc-${pkgver}.tar.zst"; then
+            tar --zstd -xf "/uny/cache/pkg/${pkg}-doc-${pkgver}.tar.zst" -C "/uny/pkg/${pkg}/${pkgver}"
+        fi
+        return 0
+    fi
+
     tmp_dir="/uny/pkg/${pkg}/.tmp-$$"
     mkdir -p "$tmp_dir"
     wget -q "$download_url/unypkg-$pkg.tar.xz" -O- | tar xJ -C "$tmp_dir" 2>/dev/null
