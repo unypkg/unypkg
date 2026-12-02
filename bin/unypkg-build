@@ -165,7 +165,12 @@ if [[ -n "$pkg_built_dir" ]]; then
     pkg_built_ver="$(basename "$pkg_built_dir")"
     fruits_out_dir="${UNY_ARTIFACT_DIR:-/tmp/uny-fruits-out}"
     mkdir -p "$fruits_out_dir"
-    uny_pack_split_fruits "$pkgname" "$pkg_built_ver" "$fruits_out_dir"
+    if [[ "${uny_split_fruits:-yes}" == "yes" ]]; then
+        uny_pack_split_fruits "$pkgname" "$pkg_built_ver" "$fruits_out_dir"
+    else
+        tar --zstd -cpf "${fruits_out_dir}/${pkgname}-${pkg_built_ver}.tar.zst" -C "$pkg_built_dir" .
+        (cd "$fruits_out_dir" && sha256sum "${pkgname}-${pkg_built_ver}.tar.zst" >"${pkgname}-${pkg_built_ver}.sha256")
+    fi
     cp -a /uny/uny/build/logs/"${pkgname}"-*.log "$fruits_out_dir/" 2>/dev/null || true
 
     if [[ "${UNY_PUBLISH_FRUITS:-no}" == "yes" && -n "${GH_TOKEN:-}" ]]; then
