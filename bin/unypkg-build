@@ -4,7 +4,7 @@ set -euo pipefail
 
 # Centralized package build runner for unypkg/<pkg> recipes.
 # Recipe file (e.g. unypkg-<pkg>-build.sh or pkg.sh) defines:
-#   pkgname, pkggit (or pkg_fetch()), UNY_BDEPS=(...), and pkg_build()
+#   pkgname, pkggit (or pkg_fetch()), uny_bdeps=(...), and pkg_build()
 
 if [[ $EUID -gt 0 ]]; then
     echo "Not root, exiting..." >&2
@@ -74,14 +74,18 @@ for dir in pkg git etc build ver; do
 done
 ln -sfn /nux /uny/uny/nux
 
-# Source recipe metadata and hooks (pkgname, pkggit, UNY_BDEPS, pkg_fetch, pkg_build)
+# Source recipe metadata and hooks (pkgname, pkggit, uny_bdeps, pkg_fetch, pkg_build)
+declare -a uny_bdeps=()
 declare -a UNY_BDEPS=()
 # shellcheck source=/dev/null
 source "$recipe_file"
+if [[ ${#uny_bdeps[@]} -eq 0 && ${#UNY_BDEPS[@]} -gt 0 ]]; then
+    uny_bdeps=("${UNY_BDEPS[@]}")
+fi
 
-if [[ -n "${UNY_BDEPS[*]:-}" ]] && command -v unyp >/dev/null 2>&1; then
+if [[ -n "${uny_bdeps[*]:-}" ]] && command -v unyp >/dev/null 2>&1; then
     declare -a missing_deps=()
-    for dep in "${UNY_BDEPS[@]}"; do
+    for dep in "${uny_bdeps[@]}"; do
         [[ -d "/uny/pkg/$dep" ]] || missing_deps+=("${dep}/latest/dev")
     done
     if [[ ${#missing_deps[@]} -gt 0 ]]; then
@@ -117,7 +121,7 @@ mkdir -p /uny/uny/build
 cp -f "$recipe_abs" /uny/uny/build/active-recipe.sh
 cat >/uny/uny/build/active-env.sh <<EOF
 export pkgname="$pkgname"
-export UNY_BDEPS_STR="${UNY_BDEPS[*]:-}"
+export UNY_BDEPS_STR="${uny_bdeps[*]:-}"
 export UNY_RUN_TESTS="${UNY_RUN_TESTS:-no}"
 EOF
 
