@@ -126,7 +126,7 @@ function unyp_rollback {
     [[ -L "$nux_link" ]] && current_gen="$(basename "$(readlink "$nux_link")")"
 
     if [[ -z "$target" ]]; then
-        target="$(find /uny/ver -mindepth 1 -maxdepth 1 -type d ! -name "${current_gen}" -printf '%f\n' | sort -V | tail -n 1)"
+        target="$(find /uny/ver/ -mindepth 1 -maxdepth 1 -type d ! -name "${current_gen}" -printf '%f\n' | sort -V | tail -n 1)"
     fi
     if [[ -z "$target" || ! -d "/uny/ver/$target" ]]; then
         echo "No valid rollback generation found." >&2
@@ -144,7 +144,7 @@ function unyp_gc {
     [[ -L "$nux_link" ]] && active_gen="$(basename "$(readlink "$nux_link")")"
 
     local -a all_gens=()
-    mapfile -t all_gens < <(find /uny/ver -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V)
+    mapfile -t all_gens < <(find /uny/ver/ -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V)
 
     local total="${#all_gens[@]}"
     local idx=0
@@ -250,7 +250,7 @@ function unyp_status {
         echo "Active generation: (none)"
     fi
     echo "Generations in /uny/ver:"
-    find /uny/ver -mindepth 1 -maxdepth 1 -type d -printf '  %f\n' 2>/dev/null | sort -V || true
+    find /uny/ver/ -mindepth 1 -maxdepth 1 -type d -printf '  %f\n' 2>/dev/null | sort -V || true
 }
 
 case "$1" in

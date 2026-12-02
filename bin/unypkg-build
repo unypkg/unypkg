@@ -38,13 +38,55 @@ source "$unypkg_install_dir/fn"
 uny_auto_github_conf
 uny_build_date
 
+# Bootstrap /uny base rootfs on fresh runner if not already present
+if [[ ! -d /uny/pkg/glibc ]]; then
+    if ! command -v gh >/dev/null 2>&1 || ! command -v zstd >/dev/null 2>&1; then
+        apt-get update && apt-get install -y gh git zstd wget curl xz-utils tar
+    fi
+    mkdir -p /uny
+    if [[ "$UNY_TEST_MODE" == "yes" ]]; then
+        base_tag="$(gh release list -R "$UNY_TEST_REPO" --limit 50 --json tagName -q '[.[] | select(.tagName | startswith("base-test-"))][0].tagName')"
+        if [[ -z "$base_tag" || "$base_tag" == "null" ]]; then
+            echo "ERROR: No base-test-* release found in $UNY_TEST_REPO." >&2
+            exit 1
+        fi
+        echo "Bootstrapping /uny from $UNY_TEST_REPO ($base_tag)..."
+        gh release download "$base_tag" -R "$UNY_TEST_REPO" -p "unypkg-base-test-*.tar.*" -D /tmp/uny-base-dl
+        base_archive="$(find /tmp/uny-base-dl -maxdepth 1 -type f | head -n 1)"
+        tar --auto-compress -xf "$base_archive" -C /uny
+        rm -rf /tmp/uny-base-dl
+    else
+        base_url="$(curl -Ls -o /dev/null -w "%{url_effective}" https://github.com/unypkg/base/releases/latest)"
+        base_ver="${base_url##*/}"
+        wget -q "https://github.com/unypkg/base/releases/download/${base_ver}/unypkg-base-${base_ver}.tar.xz" -O- | tar xJ -C /uny
+    fi
+fi
+
+# Refresh /uny/pkg/unypkg from the active checkout
+mkdir -p /uny/pkg/unypkg /uny/git/unypkg /uny/uny/build
+cp -a "$unypkg_install_dir"/* /uny/pkg/unypkg/
+chmod +x /uny/pkg/unypkg/bin/unyp /uny/pkg/unypkg/bin/unyc /uny/pkg/unypkg/bin/unypkg-build
+ln -sf /uny/pkg/unypkg/bin/unyp /bin/unyp
+ln -sf /uny/pkg/unypkg/bin/unyc /bin/unyc
+ln -sf /uny/pkg/unypkg/fn /uny/git/unypkg/fn
+for dir in pkg git etc build ver; do
+    ln -sfn "/$dir" "/uny/uny/$dir"
+done
+ln -sfn /nux /uny/uny/nux
+
 # Source recipe metadata and hooks (pkgname, pkggit, UNY_BDEPS, pkg_fetch, pkg_build)
 declare -a UNY_BDEPS=()
 # shellcheck source=/dev/null
 source "$recipe_file"
 
 if [[ -n "${UNY_BDEPS[*]:-}" ]] && command -v unyp >/dev/null 2>&1; then
-    unyp install "${UNY_BDEPS[@]}"
+    declare -a missing_deps=()
+    for dep in "${UNY_BDEPS[@]}"; do
+        [[ -d "/uny/pkg/$dep" ]] || missing_deps+=("$dep")
+    done
+    if [[ ${#missing_deps[@]} -gt 0 ]]; then
+        unyp install "${missing_deps[@]}"
+    fi
 fi
 
 mkdir -pv /uny/sources
@@ -57,7 +99,7 @@ else
     tag_filter="${tag_filter:-v[0-9.]+$}"
     # shellcheck disable=SC2086
     latest_head="$(git ls-remote --refs --tags --sort="v:refname" $pkggit | grep -E "$tag_filter" | tail --lines=1)"
-    latest_ver="$(echo "$latest_head" | sed 's|.*/||; s|^v||')"
+    latest_ver="$(echo "$latest_head" | sed -e 's|.*/||' -e 's|^v||' -e "s|^${pkgname}-||")"
     latest_commit_id="$(echo "$latest_head" | cut -f1)"
     export latest_commit_id
     version_details
@@ -76,6 +118,7 @@ cp -f "$recipe_abs" /uny/uny/build/active-recipe.sh
 cat >/uny/uny/build/active-env.sh <<EOF
 export pkgname="$pkgname"
 export UNY_BDEPS_STR="${UNY_BDEPS[*]:-}"
+export UNY_RUN_TESTS="${UNY_RUN_TESTS:-no}"
 EOF
 
 unyc <<'UNYEOF'
@@ -94,5 +137,29 @@ pkg_build
 uny_finalize_pkg
 uny_finish_build
 UNYEOF
+
+# Verify built package inside chroot (symlinks + ldd)
+unyc <<UNYVERIFY
+set -e
+source /uny/git/unypkg/fn
+for elf in /uny/pkg/"$pkgname"/*/{bin,lib}/*; do
+    uny_is_elf "\$elf" || continue
+    missing="\$(ldd "\$elf" 2>/dev/null | grep 'not found' || true)"
+    if [[ -n "\$missing" ]]; then
+        echo "MISSING LIB in \$elf: \$missing" >&2
+        exit 1
+    fi
+done
+UNYVERIFY
+
+if [[ -n "${UNY_ARTIFACT_DIR:-}" ]]; then
+    mkdir -p "$UNY_ARTIFACT_DIR"
+    pkg_built_dir="$(find /uny/pkg/"$pkgname" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+    if [[ -n "$pkg_built_dir" ]]; then
+        pkg_built_ver="$(basename "$pkg_built_dir")"
+        tar --zstd -cpf "${UNY_ARTIFACT_DIR}/unypkg-${pkgname}-${pkg_built_ver}.tar.zst" -C /uny/pkg/"$pkgname" "$pkg_built_ver"
+        cp -a /uny/uny/build/logs/"${pkgname}"-*.log "$UNY_ARTIFACT_DIR/" 2>/dev/null || true
+    fi
+fi
 
 echo "Build finished for $pkgname ($latest_ver) under /uny/pkg/$pkgname/"
