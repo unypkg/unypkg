@@ -1,0 +1,211 @@
+#!/usr/bin/env sh
+# shellcheck disable=2034,2154
+
+# Package spec parsing, split/subpath extraction, and installation helpers.
+
+# Parses pkgopt into:
+#   pkg, pkgveropt, want_dev, want_doc, want_src, want_deps, pkg_subpath
+# Supported forms:
+#   openssl | openssl/latest | openssl/3.4.0-1
+#   openssl/dev | openssl/latest/dev | openssl/doc | openssl/all | openssl/complete | openssl/src
+#   openssl/bin/openssl | openssl/latest/bin/openssl | openssl/3.4.0-1/bin/openssl
+#   openssl/nd | openssl/nodep | openssl/dev/nd
+parse_pkg_options() {
+    pkg=""
+    pkgveropt=""
+    want_dev="${UNY_INSTALL_DEV:-no}"
+    want_doc="${UNY_INSTALL_DOC:-no}"
+    want_src="no"
+    want_deps="yes"
+    pkg_subpath=""
+
+    case "$pkgopt" in
+    */*)
+        pkg="${pkgopt%%/*}"
+        _rest="${pkgopt#*/}"
+        ;;
+    *)
+        pkg="$pkgopt"
+        return 0
+        ;;
+    esac
+
+    # Strip optional leading version / "latest" segment
+    _first="${_rest%%/*}"
+    _is_ver="no"
+    case "$_first" in
+    latest)
+        pkgveropt=""
+        _is_ver="yes"
+        ;;
+    [0-9]*)
+        pkgveropt="$_first"
+        _is_ver="yes"
+        ;;
+    esac
+    if [ "$_is_ver" = "yes" ]; then
+        case "$_rest" in
+        */*) _rest="${_rest#*/}" ;;
+        *) _rest="" ;;
+        esac
+    fi
+
+    # Consume modifier tokens; first non-modifier starts pkg_subpath
+    while [ -n "$_rest" ]; do
+        _seg="${_rest%%/*}"
+        case "$_seg" in
+        dev) want_dev="yes" ;;
+        doc) want_doc="yes" ;;
+        src) want_src="yes" ;;
+        all | complete)
+            want_dev="yes"
+            want_doc="yes"
+            ;;
+        nd | nodep) want_deps="no" ;;
+        *)
+            pkg_subpath="$_rest"
+            break
+            ;;
+        esac
+        case "$_rest" in
+        */*) _rest="${_rest#*/}" ;;
+        *) _rest="" ;;
+        esac
+    done
+}
+
+verify_cached_fruit() {
+    _asset="$1"
+    if [ -s "/uny/cache/pkg/${pkg}-${pkgver}.sha256" ] || fetch_cached_fruit "${pkg}-${pkgver}.sha256"; then
+        if grep -q " ${_asset}\$" "/uny/cache/pkg/${pkg}-${pkgver}.sha256"; then
+            (cd /uny/cache/pkg && grep " ${_asset}\$" "${pkg}-${pkgver}.sha256" | sha256sum -c - >/dev/null 2>&1) || {
+                echo "Checksum verification failed for ${_asset}."
+                rm -f "/uny/cache/pkg/${_asset}"
+                return 1
+            }
+        fi
+    fi
+    return 0
+}
+
+extract_fruit_archive() {
+    _asset="$1"
+    _dest="$2"
+    _subpath="${3:-}"
+
+    fetch_cached_fruit "$_asset" || return 1
+    verify_cached_fruit "$_asset" || return 1
+
+    mkdir -p "$_dest"
+    if [ -z "$_subpath" ]; then
+        tar --zstd -xf "/uny/cache/pkg/${_asset}" -C "$_dest"
+        return $?
+    fi
+
+    _list_tmp="/tmp/.uny_tarlist_$$"
+    _want_tmp="/tmp/.uny_tarwant_$$"
+    tar --zstd -tf "/uny/cache/pkg/${_asset}" >"$_list_tmp" || {
+        rm -f "$_list_tmp"
+        return 1
+    }
+    awk -v subp="$_subpath" '
+        {
+            p = $0
+            sub(/^\.\//, "", p)
+            sub(/\/$/, "", p)
+            if (p == subp || index(p, subp "/") == 1 ||
+                p == "dep" || index(p, "dep/") == 1 ||
+                p == "meta" || index(p, "meta/") == 1 ||
+                ((index(subp, "bin/") == 1 || subp == "bin" || index(subp, "sbin/") == 1 || subp == "sbin") &&
+                 (p == "lib" || index(p, "lib/") == 1))) {
+                print $0
+            }
+        }
+    ' "$_list_tmp" >"$_want_tmp"
+    rm -f "$_list_tmp"
+
+    if [ ! -s "$_want_tmp" ]; then
+        rm -f "$_want_tmp"
+        echo "Subpath '${_subpath}' not found in ${_asset}." >&2
+        return 1
+    fi
+    tar --zstd -xf "/uny/cache/pkg/${_asset}" -C "$_dest" -T "$_want_tmp"
+    _rc=$?
+    rm -f "$_want_tmp"
+    return $_rc
+}
+
+download_and_install() {
+    echo "${print_indent}$pkg $pkg_release"
+    echo "${print_indent}  Downloading and installing..."
+    if [ "${pkg_source_layout:-legacy}" = "fruits" ]; then
+        _pkg_dest="/uny/pkg/${pkg}/${pkgver}"
+        rt_asset="${pkg}-${pkgver}.tar.zst"
+        if ! extract_fruit_archive "$rt_asset" "$_pkg_dest" "${pkg_subpath:-}"; then
+            echo "Package installation failed (${rt_asset})."
+            return 1
+        fi
+
+        if [ -z "${pkg_subpath:-}" ]; then
+            if [ "${want_dev:-no}" = "yes" ] && fetch_cached_fruit "${pkg}-dev-${pkgver}.tar.zst"; then
+                extract_fruit_archive "${pkg}-dev-${pkgver}.tar.zst" "$_pkg_dest" || return 1
+            fi
+            if [ "${want_doc:-no}" = "yes" ] && fetch_cached_fruit "${pkg}-doc-${pkgver}.tar.zst"; then
+                extract_fruit_archive "${pkg}-doc-${pkgver}.tar.zst" "$_pkg_dest" || return 1
+            fi
+            if [ "${want_src:-no}" = "yes" ] && fetch_cached_fruit "${pkg}-src-${pkgver}.tar.zst"; then
+                extract_fruit_archive "${pkg}-src-${pkgver}.tar.zst" "${_pkg_dest}/src" || return 1
+            fi
+        fi
+        return 0
+    fi
+
+    tmp_dir="/uny/pkg/${pkg}/.tmp-$$"
+    mkdir -p "$tmp_dir"
+    wget -q "$download_url/unypkg-$pkg.tar.xz" -O- | tar xJ -C "$tmp_dir" 2>/dev/null
+    if [ -d "$tmp_dir/$pkg/$pkgver" ]; then
+        mkdir -p "/uny/pkg/$pkg"
+        if [ -n "${pkg_subpath:-}" ]; then
+            mkdir -p "/uny/pkg/$pkg/$pkgver"
+            for _part in "$pkg_subpath" dep meta; do
+                if [ -e "$tmp_dir/$pkg/$pkgver/$_part" ]; then
+                    mkdir -p "$(dirname "/uny/pkg/$pkg/$pkgver/$_part")"
+                    cp -a "$tmp_dir/$pkg/$pkgver/$_part" "/uny/pkg/$pkg/$pkgver/$_part"
+                fi
+            done
+        else
+            mv -Tf "$tmp_dir/$pkg/$pkgver" "/uny/pkg/$pkg/$pkgver"
+        fi
+        rm -rf "$tmp_dir"
+    else
+        rm -rf "$tmp_dir"
+        echo "Package installation failed."
+        return 1
+    fi
+}
+
+uny_sync_configs() {
+    _name="$1"
+    _ver_rev="$2"
+    _src_etc="/uny/pkg/$_name/$_ver_rev/etc"
+    [ -d "$_src_etc" ] || return 0
+
+    _dst_etc="/uny/etc/$_name"
+    mkdir -p "$_dst_etc"
+
+    _list_file="/tmp/.uny_cfg_$$"
+    find "$_src_etc" -type f >"$_list_file"
+    while IFS= read -r _f; do
+        [ -n "$_f" ] || continue
+        _rel="${_f#"$_src_etc/"}"
+        _dst="$_dst_etc/$_rel"
+        mkdir -p "$(dirname "$_dst")"
+        if [ ! -e "$_dst" ]; then
+            cp -a "$_f" "$_dst"
+        elif ! cmp -s "$_f" "$_dst"; then
+            cp -a "$_f" "${_dst}.unynew"
+            echo "Config update available: ${_dst}.unynew"
+        fi
+    done <"$_list_file"
+    rm -f "$_list_file"
+}

@@ -9,54 +9,10 @@ unypkg_install_dir="$(
     pwd
 )"
 
-. "$unypkg_install_dir"/help
-. "$unypkg_install_dir"/fn
-
-parse_pkg_options() {
-    case "$pkgopt" in
-    */*)
-        pkg="$(printf '%s' "$pkgopt" | cut -f 1 -d "/")"
-        pkgveropt="$(printf '%s' "$pkgopt" | cut -f 2 -d "/")"
-        pkgdet1="$(printf '%s' "$pkgopt" | cut -f 3 -d "/")"
-        pkgdet2="$(printf '%s' "$pkgopt" | cut -f 4 -d "/")"
-        pkgdet3="$(printf '%s' "$pkgopt" | cut -f 5 -d "/")"
-        ;;
-    *)
-        pkg="$pkgopt"
-        unset pkgveropt pkgdet1 pkgdet2 pkgdet3
-        ;;
-    esac
-
-    if [ "${pkgveropt:-}" = "latest" ]; then
-        pkgveropt=""
-    fi
-}
-
-uny_sync_configs() {
-    _name="$1"
-    _ver_rev="$2"
-    _src_etc="/uny/pkg/$_name/$_ver_rev/etc"
-    [ -d "$_src_etc" ] || return 0
-
-    _dst_etc="/uny/etc/$_name"
-    mkdir -p "$_dst_etc"
-
-    _list_file="/tmp/.uny_cfg_$$"
-    find "$_src_etc" -type f >"$_list_file"
-    while IFS= read -r _f; do
-        [ -n "$_f" ] || continue
-        _rel="${_f#"$_src_etc/"}"
-        _dst="$_dst_etc/$_rel"
-        mkdir -p "$(dirname "$_dst")"
-        if [ ! -e "$_dst" ]; then
-            cp -a "$_f" "$_dst"
-        elif ! cmp -s "$_f" "$_dst"; then
-            cp -a "$_f" "${_dst}.unynew"
-            echo "Config update available: ${_dst}.unynew"
-        fi
-    done <"$_list_file"
-    rm -f "$_list_file"
-}
+. "$unypkg_install_dir"/lib/help.sh
+. "$unypkg_install_dir"/lib/core.sh
+. "$unypkg_install_dir"/lib/index.sh
+. "$unypkg_install_dir"/lib/install.sh
 
 install_packages() {
     for pkgopt in "$@"; do
@@ -71,19 +27,14 @@ install_packages() {
             _rdep_file="/uny/pkg/${pkg}/${pkgver}/.uny/rdep"
         fi
 
-        if [ -n "$_rdep_file" ]; then
-            case "${pkgdet1:-}" in
-            nd | nodep) ;;
-            *)
-                while IFS= read -r _dep; do
-                    [ -z "$_dep" ] && continue
-                    _dep="${_dep#unypkg/}"
-                    if [ ! -d "/uny/pkg/$_dep" ]; then
-                        unyp install "$_dep"
-                    fi
-                done <"$_rdep_file"
-                ;;
-            esac
+        if [ -n "$_rdep_file" ] && [ "${want_deps:-yes}" = "yes" ]; then
+            while IFS= read -r _dep; do
+                [ -z "$_dep" ] && continue
+                _dep="${_dep#unypkg/}"
+                if [ ! -d "/uny/pkg/$_dep" ]; then
+                    unyp install "$_dep"
+                fi
+            done <"$_rdep_file"
         fi
 
         uny_sync_configs "$pkg" "$pkgver"

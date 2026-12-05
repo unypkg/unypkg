@@ -1,0 +1,17 @@
+name: Validate unypkg
+
+on:
+    push:
+    pull_request:
+    workflow_dispatch:
+
+jobs:
+    validate:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+
+            - name: Lint POSIX sh runtime
+              run: |
+                  sh -n bin/unyp bin/unyc lib/*.sh fn help inst
+                  shellcheck -S warning -s sh bin/unyp bin/unyc lib/*.sh fn help inst
