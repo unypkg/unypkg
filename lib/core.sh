@@ -105,7 +105,7 @@ uny_materialize_generation() {
 
     if [ -f "$_manifest_file" ]; then
         awk '
-            NR == FNR {
+            FILENAME == ARGV[1] {
                 if ($0 != "") excl[$0] = 1
                 next
             }
