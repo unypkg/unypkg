@@ -13,5 +13,5 @@ jobs:
 
             - name: Lint POSIX sh runtime
               run: |
-                  sh -n bin/unyp bin/unyc lib/*.sh fn help inst
-                  shellcheck -S warning -s sh bin/unyp bin/unyc lib/*.sh fn help inst
+                  sh -n bin/unyp bin/unyc lib/*.sh inst
+                  shellcheck -S warning -s sh bin/unyp bin/unyc lib/*.sh inst

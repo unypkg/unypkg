@@ -1,6 +1,0 @@
-#!/usr/bin/env sh
-# shellcheck disable=1091
-
-_help_dir="$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")"
-[ -f "${_help_dir}/lib/help.sh" ] || _help_dir="/uny/pkg/unypkg"
-. "${_help_dir}/lib/help.sh"
