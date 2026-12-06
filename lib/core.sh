@@ -142,11 +142,32 @@ uny_materialize_generation() {
     uny_atomic_switch_gen "$_gen_name"
 }
 
+uny_http_get() {
+    _url="$1"
+    _dest="${2:-}"
+    if command -v wget >/dev/null 2>&1; then
+        if [ -n "$_dest" ] && [ "$_dest" != "-" ]; then
+            wget -q "$_url" -O "$_dest"
+        else
+            wget -q "$_url" -O-
+        fi
+    elif command -v curl >/dev/null 2>&1; then
+        if [ -n "$_dest" ] && [ "$_dest" != "-" ]; then
+            curl -fsSL "$_url" -o "$_dest"
+        else
+            curl -fsSL "$_url"
+        fi
+    else
+        echo "Error: neither wget nor curl is available to download $_url" >&2
+        return 1
+    fi
+}
+
 update_unypkg() {
     echo "Updating the unypkg script."
     ref="${UNY_UNYPKG_REF:-release}"
     cd "$unypkg_install_dir" || exit 1
-    wget -q "https://github.com/unypkg/unypkg/archive/refs/heads/${ref}.tar.gz" -O- | tar xz
+    uny_http_get "https://github.com/unypkg/unypkg/archive/refs/heads/${ref}.tar.gz" | tar xz
     update_success="$?"
     cp -a "unypkg-${ref}"/* .
     rm -rf "unypkg-${ref}"

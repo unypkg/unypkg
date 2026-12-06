@@ -7,7 +7,7 @@ uny_refresh_index() {
     index_url="https://raw.githubusercontent.com/${UNY_TREE_REPO:-unypkg/tree}/${UNY_TREE_REF:-main}/harvest/fruits.idx"
     mkdir -p /uny/cache
     tmp_idx="/uny/cache/fruits.idx.tmp.$$"
-    if wget -q "$index_url" -O "$tmp_idx" 2>/dev/null && [ -s "$tmp_idx" ]; then
+    if uny_http_get "$index_url" "$tmp_idx" 2>/dev/null && [ -s "$tmp_idx" ]; then
         mv -f "$tmp_idx" /uny/cache/fruits.idx
         return 0
     fi
@@ -69,7 +69,7 @@ get_pkg_release_version_and_download_url() {
         fi
         # Fallback: scan centralized fruits tags page (non-API HTTPS) before legacy per-pkg repo
         fruits_repo="${UNY_FRUITS_REPO:-unypkg/fruits}"
-        fruits_tags="$(wget -q -O- "https://github.com/${fruits_repo}/tags" 2>/dev/null | grep -o "/${fruits_repo}/releases/tag/${pkg}-[^\"]*" | sed "s|/${fruits_repo}/releases/tag/${pkg}-||" | sort -uVr)"
+        fruits_tags="$(uny_http_get "https://github.com/${fruits_repo}/tags" 2>/dev/null | grep -o "/${fruits_repo}/releases/tag/${pkg}-[^\"]*" | sed "s|/${fruits_repo}/releases/tag/${pkg}-||" | sort -uVr)"
         if [ -n "$fruits_tags" ]; then
             pkg_ver_match="$(echo "$fruits_tags" | grep "^${pkgveropt}" | sort -V | tail -n1 | tr -d "[:space:]")"
             if [ -n "$pkg_ver_match" ]; then
@@ -83,11 +83,11 @@ get_pkg_release_version_and_download_url() {
     fi
 
     repo_ns="${UNY_PKG_REPO:-unypkg/${pkg}}"
-    tags_page=$(wget -q -O- "https://github.com/${repo_ns}/tags")
+    tags_page=$(uny_http_get "https://github.com/${repo_ns}/tags" 2>/dev/null || true)
     git_tags="$(echo "$tags_page" | grep -o "/${repo_ns}/releases/tag/[^\"]*" | sed "s|/${repo_ns}/releases/tag/||" | sort -ur)"
     while ! echo "$tags_page" | grep -q "There aren’t any releases here" && [ -n "$git_tags" ]; do
         after_tag="$(echo "$git_tags" | tail -n1)"
-        tags_page=$(wget -q -O- "https://github.com/${repo_ns}/tags?after=${after_tag}")
+        tags_page=$(uny_http_get "https://github.com/${repo_ns}/tags?after=${after_tag}" 2>/dev/null || true)
         if echo "$tags_page" | grep -q "/${repo_ns}/releases/tag/[^\"]*"; then
             git_tags="$git_tags
 $(echo "$tags_page" | grep -o "/${repo_ns}/releases/tag/[^\"]*" | sed "s|/${repo_ns}/releases/tag/||" | sort -ur)"
@@ -109,7 +109,7 @@ fetch_cached_fruit() {
     mkdir -p /uny/cache/pkg
     if [ ! -s "$cache_file" ]; then
         tmp_dl="${cache_file}.tmp.$$"
-        if wget -q "${download_url}/${asset_name}" -O "$tmp_dl" 2>/dev/null && [ -s "$tmp_dl" ]; then
+        if uny_http_get "${download_url}/${asset_name}" "$tmp_dl" 2>/dev/null && [ -s "$tmp_dl" ]; then
             mv -f "$tmp_dl" "$cache_file"
         else
             rm -f "$tmp_dl"

@@ -162,7 +162,7 @@ download_and_install() {
 
     tmp_dir="/uny/pkg/${pkg}/.tmp-$$"
     mkdir -p "$tmp_dir"
-    wget -q "$download_url/unypkg-$pkg.tar.xz" -O- | tar xJ -C "$tmp_dir" 2>/dev/null
+    uny_http_get "$download_url/unypkg-$pkg.tar.xz" | tar xJ -C "$tmp_dir" 2>/dev/null
     if [ -d "$tmp_dir/$pkg/$pkgver" ]; then
         mkdir -p "/uny/pkg/$pkg"
         if [ -n "${pkg_subpath:-}" ]; then
