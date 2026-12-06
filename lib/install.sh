@@ -95,6 +95,7 @@ extract_fruit_archive() {
 
     fetch_cached_fruit "$_efa_asset" || return 1
     verify_cached_fruit "$_efa_asset" || return 1
+    [ -t 1 ] && [ -n "${_dl_prefix:-}" ] && printf '\r\033[K%s: Installing...' "$_dl_prefix"
 
     mkdir -p "$_efa_dest"
     if [ -z "$_efa_subpath" ]; then
@@ -136,31 +137,43 @@ extract_fruit_archive() {
 }
 
 download_and_install() {
-    if [ "${UNY_VERBOSE:-0}" = "1" ]; then
-        echo "${UNY_INDENT:-}$pkg $pkg_release"
-        echo "${UNY_INDENT:-}  Downloading and installing..."
+    _dl_prefix="${UNY_INDENT:-}${pkg_release}"
+    if [ -t 1 ]; then
+        printf '%s: Downloading...' "$_dl_prefix"
     else
-        echo "${pkg_release}: Downloading and installing..."
+        printf '%s: Downloading and installing...\n' "$_dl_prefix"
     fi
+
     if [ "${pkg_source_layout:-legacy}" = "fruits" ]; then
         _pkg_dest="/uny/pkg/${pkg}/${pkgver}"
         rt_asset="${pkg}-${pkgver}.tar.zst"
         if ! extract_fruit_archive "$rt_asset" "$_pkg_dest" "${pkg_subpath:-}"; then
+            [ -t 1 ] && printf '\n'
             echo "Package installation failed (${rt_asset})."
             return 1
         fi
 
         if [ -z "${pkg_subpath:-}" ]; then
             if [ "${want_dev:-no}" = "yes" ] && fetch_cached_fruit "${pkg}-dev-${pkgver}.tar.zst"; then
-                extract_fruit_archive "${pkg}-dev-${pkgver}.tar.zst" "$_pkg_dest" || return 1
+                if ! extract_fruit_archive "${pkg}-dev-${pkgver}.tar.zst" "$_pkg_dest"; then
+                    [ -t 1 ] && printf '\n'
+                    return 1
+                fi
             fi
             if [ "${want_doc:-no}" = "yes" ] && fetch_cached_fruit "${pkg}-doc-${pkgver}.tar.zst"; then
-                extract_fruit_archive "${pkg}-doc-${pkgver}.tar.zst" "$_pkg_dest" || return 1
+                if ! extract_fruit_archive "${pkg}-doc-${pkgver}.tar.zst" "$_pkg_dest"; then
+                    [ -t 1 ] && printf '\n'
+                    return 1
+                fi
             fi
             if [ "${want_src:-no}" = "yes" ] && fetch_cached_fruit "${pkg}-src-${pkgver}.tar.zst"; then
-                extract_fruit_archive "${pkg}-src-${pkgver}.tar.zst" "${_pkg_dest}/src" || return 1
+                if ! extract_fruit_archive "${pkg}-src-${pkgver}.tar.zst" "${_pkg_dest}/src"; then
+                    [ -t 1 ] && printf '\n'
+                    return 1
+                fi
             fi
         fi
+        [ -t 1 ] && printf '\r\033[K%s: Installed\n' "$_dl_prefix"
         return 0
     fi
 
@@ -168,6 +181,7 @@ download_and_install() {
     mkdir -p "$tmp_dir"
     uny_http_get "$download_url/unypkg-$pkg.tar.xz" | tar xJ -C "$tmp_dir" 2>/dev/null
     if [ -d "$tmp_dir/$pkg/$pkgver" ]; then
+        [ -t 1 ] && printf '\r\033[K%s: Installing...' "$_dl_prefix"
         mkdir -p "/uny/pkg/$pkg"
         if [ -n "${pkg_subpath:-}" ]; then
             mkdir -p "/uny/pkg/$pkg/$pkgver"
@@ -181,8 +195,10 @@ download_and_install() {
             mv -Tf "$tmp_dir/$pkg/$pkgver" "/uny/pkg/$pkg/$pkgver"
         fi
         rm -rf "$tmp_dir"
+        [ -t 1 ] && printf '\r\033[K%s: Installed\n' "$_dl_prefix"
     else
         rm -rf "$tmp_dir"
+        [ -t 1 ] && printf '\n'
         echo "Package installation failed."
         return 1
     fi

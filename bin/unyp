@@ -35,13 +35,29 @@ install_packages() {
         fi
 
         if [ -n "$_rdep_file" ] && [ "${want_deps:-yes}" = "yes" ]; then
+            _has_missing_dep="no"
             while IFS= read -r _dep; do
                 [ -z "$_dep" ] && continue
                 _dep="${_dep#unypkg/}"
                 if [ ! -d "/uny/pkg/$_dep" ]; then
-                    UNY_INDENT="${UNY_INDENT:-}  " unyp install "$_dep"
+                    _has_missing_dep="yes"
+                    break
                 fi
             done <"$_rdep_file"
+
+            if [ "${UNY_VERBOSE:-0}" = "1" ] || [ "$_has_missing_dep" = "yes" ]; then
+                printf '%sInstalling dependencies...\n' "${UNY_INDENT:-}"
+                while IFS= read -r _dep; do
+                    [ -z "$_dep" ] && continue
+                    _dep="${_dep#unypkg/}"
+                    if [ ! -d "/uny/pkg/$_dep" ]; then
+                        UNY_INDENT="${UNY_INDENT:-}  " "$0" install "$_dep"
+                    elif [ "${UNY_VERBOSE:-0}" = "1" ]; then
+                        _dep_rel="$(printf '%s' "$_dep" | tr '/' '-')"
+                        printf '%s  %s: Already installed\n' "${UNY_INDENT:-}" "$_dep_rel"
+                    fi
+                done <"$_rdep_file"
+            fi
         fi
 
         uny_sync_configs "$pkg" "$pkgver"

@@ -5,7 +5,7 @@ print_help_unyp() {
 Usage: unyp [-v|--verbose] <command> [args...]
 
 Options:
-  -v, --verbose               Show indented tree output during installation
+  -v, --verbose               Show all dependencies (including already installed)
 
 Commands:
   install, i <spec...>        Download and install packages
