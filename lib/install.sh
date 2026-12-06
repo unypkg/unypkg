@@ -136,8 +136,12 @@ extract_fruit_archive() {
 }
 
 download_and_install() {
-    echo "${print_indent}$pkg $pkg_release"
-    echo "${print_indent}  Downloading and installing..."
+    if [ "${UNY_VERBOSE:-0}" = "1" ]; then
+        echo "${UNY_INDENT:-}$pkg $pkg_release"
+        echo "${UNY_INDENT:-}  Downloading and installing..."
+    else
+        echo "Downloading and installing $pkg_release..."
+    fi
     if [ "${pkg_source_layout:-legacy}" = "fruits" ]; then
         _pkg_dest="/uny/pkg/${pkg}/${pkgver}"
         rt_asset="${pkg}-${pkgver}.tar.zst"

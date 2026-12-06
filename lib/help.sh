@@ -2,7 +2,10 @@
 
 print_help_unyp() {
     cat <<'EOF'
-Usage: unyp <command> [args...]
+Usage: unyp [-v|--verbose] <command> [args...]
+
+Options:
+  -v, --verbose               Show indented tree output during installation
 
 Commands:
   install, i <spec...>        Download and install packages

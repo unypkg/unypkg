@@ -16,6 +16,13 @@ unypkg_install_dir="$(
 
 install_packages() {
     for pkgopt in "$@"; do
+        case "$pkgopt" in
+        -v | --verbose)
+            UNY_VERBOSE=1
+            export UNY_VERBOSE
+            continue
+            ;;
+        esac
         parse_pkg_options
         get_pkg_release_version_and_download_url || exit 1
         download_and_install || exit 1
@@ -32,7 +39,7 @@ install_packages() {
                 [ -z "$_dep" ] && continue
                 _dep="${_dep#unypkg/}"
                 if [ ! -d "/uny/pkg/$_dep" ]; then
-                    unyp install "$_dep"
+                    UNY_INDENT="${UNY_INDENT:-}  " unyp install "$_dep"
                 fi
             done <"$_rdep_file"
         fi
@@ -56,6 +63,9 @@ system_install_packages() {
 
     mkdir -p /uny/ver
     for pkgopt in "$@"; do
+        case "$pkgopt" in
+        -v | --verbose) continue ;;
+        esac
         parse_pkg_options
         if ! grep -q "^+ unypkg/${pkg}\$" /uny/ver/local 2>/dev/null; then
             echo "+ unypkg/${pkg}" >>/uny/ver/local
@@ -225,6 +235,17 @@ unyp_status() {
     echo "Generations in /uny/ver:"
     find /uny/ver/ -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2>/dev/null | sort -V | sed 's/^/  /' || true
 }
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+    -v | --verbose)
+        UNY_VERBOSE=1
+        export UNY_VERBOSE
+        shift
+        ;;
+    *) break ;;
+    esac
+done
 
 case "${1:-}" in
 i | inst | install)
