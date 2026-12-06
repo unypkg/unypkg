@@ -60,7 +60,9 @@ install_packages() {
             fi
         fi
 
+        uny_run_pkg_hook "$pkg" "$pkgver" "pre-install"
         uny_sync_configs "$pkg" "$pkgver"
+        uny_run_pkg_hook "$pkg" "$pkgver" "post-install"
     done
 }
 

@@ -229,3 +229,26 @@ uny_sync_configs() {
     done <"$_list_file"
     rm -f "$_list_file"
 }
+
+uny_run_pkg_hook() {
+    [ "${UNY_SKIP_HOOKS:-no}" = "yes" ] && return 0
+    _hook_pkg="$1"
+    _hook_ver="$2"
+    _hook_name="$3"
+    _hook_dir="/uny/pkg/${_hook_pkg}/${_hook_ver}"
+    _hook_script=""
+    if [ -f "${_hook_dir}/meta/${_hook_name}.sh" ]; then
+        _hook_script="${_hook_dir}/meta/${_hook_name}.sh"
+    elif [ -f "${_hook_dir}/.uny/${_hook_name}.sh" ]; then
+        _hook_script="${_hook_dir}/.uny/${_hook_name}.sh"
+    fi
+    [ -n "$_hook_script" ] || return 0
+
+    _hook_interp="sh"
+    read -r _first_line <"$_hook_script" 2>/dev/null || _first_line=""
+    case "$_first_line" in
+    *bash*) command -v bash >/dev/null 2>&1 && _hook_interp="bash" ;;
+    esac
+    UNY_PKG_NAME="$_hook_pkg" UNY_PKG_VER="$_hook_ver" UNY_PKG_DIR="$_hook_dir" \
+        "$_hook_interp" "$_hook_script"
+}
