@@ -140,7 +140,7 @@ download_and_install() {
         echo "${UNY_INDENT:-}$pkg $pkg_release"
         echo "${UNY_INDENT:-}  Downloading and installing..."
     else
-        echo "Downloading and installing $pkg_release..."
+        echo "${pkg_release}: Downloading and installing..."
     fi
     if [ "${pkg_source_layout:-legacy}" = "fruits" ]; then
         _pkg_dest="/uny/pkg/${pkg}/${pkgver}"
