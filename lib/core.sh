@@ -143,22 +143,22 @@ uny_materialize_generation() {
 }
 
 uny_http_get() {
-    _url="$1"
-    _dest="${2:-}"
+    _http_url="$1"
+    _http_dest="${2:-}"
     if command -v wget >/dev/null 2>&1; then
-        if [ -n "$_dest" ] && [ "$_dest" != "-" ]; then
-            wget -q "$_url" -O "$_dest"
+        if [ -n "$_http_dest" ] && [ "$_http_dest" != "-" ]; then
+            wget -q "$_http_url" -O "$_http_dest"
         else
-            wget -q "$_url" -O-
+            wget -q "$_http_url" -O-
         fi
     elif command -v curl >/dev/null 2>&1; then
-        if [ -n "$_dest" ] && [ "$_dest" != "-" ]; then
-            curl -fsSL "$_url" -o "$_dest"
+        if [ -n "$_http_dest" ] && [ "$_http_dest" != "-" ]; then
+            curl -fsSL "$_http_url" -o "$_http_dest"
         else
-            curl -fsSL "$_url"
+            curl -fsSL "$_http_url"
         fi
     else
-        echo "Error: neither wget nor curl is available to download $_url" >&2
+        echo "Error: neither wget nor curl is available to download $_http_url" >&2
         return 1
     fi
 }

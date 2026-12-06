@@ -75,12 +75,12 @@ parse_pkg_options() {
 }
 
 verify_cached_fruit() {
-    _asset="$1"
+    _vcf_asset="$1"
     if [ -s "/uny/cache/pkg/${pkg}-${pkgver}.sha256" ] || fetch_cached_fruit "${pkg}-${pkgver}.sha256"; then
-        if grep -q " ${_asset}\$" "/uny/cache/pkg/${pkg}-${pkgver}.sha256"; then
-            (cd /uny/cache/pkg && grep " ${_asset}\$" "${pkg}-${pkgver}.sha256" | sha256sum -c - >/dev/null 2>&1) || {
-                echo "Checksum verification failed for ${_asset}."
-                rm -f "/uny/cache/pkg/${_asset}"
+        if grep -q " ${_vcf_asset}\$" "/uny/cache/pkg/${pkg}-${pkgver}.sha256"; then
+            (cd /uny/cache/pkg && grep " ${_vcf_asset}\$" "${pkg}-${pkgver}.sha256" | sha256sum -c - >/dev/null 2>&1) || {
+                echo "Checksum verification failed for ${_vcf_asset}."
+                rm -f "/uny/cache/pkg/${_vcf_asset}"
                 return 1
             }
         fi
@@ -89,26 +89,26 @@ verify_cached_fruit() {
 }
 
 extract_fruit_archive() {
-    _asset="$1"
-    _dest="$2"
-    _subpath="${3:-}"
+    _efa_asset="$1"
+    _efa_dest="$2"
+    _efa_subpath="${3:-}"
 
-    fetch_cached_fruit "$_asset" || return 1
-    verify_cached_fruit "$_asset" || return 1
+    fetch_cached_fruit "$_efa_asset" || return 1
+    verify_cached_fruit "$_efa_asset" || return 1
 
-    mkdir -p "$_dest"
-    if [ -z "$_subpath" ]; then
-        tar --zstd -xf "/uny/cache/pkg/${_asset}" -C "$_dest"
+    mkdir -p "$_efa_dest"
+    if [ -z "$_efa_subpath" ]; then
+        tar --zstd -xf "/uny/cache/pkg/${_efa_asset}" -C "$_efa_dest"
         return $?
     fi
 
     _list_tmp="/tmp/.uny_tarlist_$$"
     _want_tmp="/tmp/.uny_tarwant_$$"
-    tar --zstd -tf "/uny/cache/pkg/${_asset}" >"$_list_tmp" || {
+    tar --zstd -tf "/uny/cache/pkg/${_efa_asset}" >"$_list_tmp" || {
         rm -f "$_list_tmp"
         return 1
     }
-    awk -v subp="$_subpath" '
+    awk -v subp="$_efa_subpath" '
         {
             p = $0
             sub(/^\.\//, "", p)
@@ -126,10 +126,10 @@ extract_fruit_archive() {
 
     if [ ! -s "$_want_tmp" ]; then
         rm -f "$_want_tmp"
-        echo "Subpath '${_subpath}' not found in ${_asset}." >&2
+        echo "Subpath '${_efa_subpath}' not found in ${_efa_asset}." >&2
         return 1
     fi
-    tar --zstd -xf "/uny/cache/pkg/${_asset}" -C "$_dest" -T "$_want_tmp"
+    tar --zstd -xf "/uny/cache/pkg/${_efa_asset}" -C "$_efa_dest" -T "$_want_tmp"
     _rc=$?
     rm -f "$_want_tmp"
     return $_rc
