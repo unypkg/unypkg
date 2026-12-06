@@ -1,39 +1,55 @@
 #!/usr/bin/env sh
 # shellcheck disable=2034,2154
 
-# Fruit index (harvest/fruits.idx) and release download helpers for unypkg.
+# Fruit index (harvest/fresh-fruits.idx + stored-fruits.idx) and release download helpers for unypkg.
 
-uny_refresh_index() {
-    index_url="https://raw.githubusercontent.com/${UNY_TREE_REPO:-unypkg/tree}/${UNY_TREE_REF:-main}/harvest/fruits.idx"
+uny_fetch_index_file() {
+    idx_name="$1"
+    idx_dest="$2"
+    index_url="https://raw.githubusercontent.com/${UNY_TREE_REPO:-unypkg/tree}/${UNY_TREE_REF:-main}/harvest/${idx_name}"
     mkdir -p /uny/cache
-    tmp_idx="/uny/cache/fruits.idx.tmp.$$"
+    tmp_idx="${idx_dest}.tmp.$$"
     if uny_http_get "$index_url" "$tmp_idx" 2>/dev/null && [ -s "$tmp_idx" ]; then
-        mv -f "$tmp_idx" /uny/cache/fruits.idx
+        mv -f "$tmp_idx" "$idx_dest"
         return 0
     fi
     rm -f "$tmp_idx"
     return 1
 }
 
+uny_refresh_index() {
+    if uny_fetch_index_file "fresh-fruits.idx" "/uny/cache/fresh-fruits.idx"; then
+        cp -f /uny/cache/fresh-fruits.idx /uny/cache/fruits.idx
+        return 0
+    fi
+    if uny_fetch_index_file "fruits.idx" "/uny/cache/fruits.idx"; then
+        return 0
+    fi
+    return 1
+}
+
 uny_ensure_index() {
     ttl="${UNY_INDEX_TTL:-300}"
-    if [ ! -s /uny/cache/fruits.idx ]; then
+    if [ ! -s /uny/cache/fresh-fruits.idx ] && [ ! -s /uny/cache/fruits.idx ]; then
         uny_refresh_index || return 1
         return 0
     fi
     if [ "$ttl" -gt 0 ] 2>/dev/null; then
         now_ts="$(date +%s)"
-        file_ts="$(stat -c %Y /uny/cache/fruits.idx 2>/dev/null || echo 0)"
+        idx_check="/uny/cache/fresh-fruits.idx"
+        [ -s "$idx_check" ] || idx_check="/uny/cache/fruits.idx"
+        file_ts="$(stat -c %Y "$idx_check" 2>/dev/null || echo 0)"
         if [ $((now_ts - file_ts)) -gt "$ttl" ]; then
             uny_refresh_index || true
         fi
     fi
 }
 
-get_pkg_from_tree_index() {
-    [ -s /uny/cache/fruits.idx ] || return 1
-    # fruits.idx stanzas are pre-sorted ascending by version; last matching V: is newest
-    idx_res="$(awk -v pkg="$pkg" -v pfx="${pkgveropt:-}" '
+uny_lookup_index_file() {
+    lookup_file="$1"
+    [ -s "$lookup_file" ] || return 1
+    # index stanzas are pre-sorted ascending by version; last matching V: is newest
+    awk -v pkg="$pkg" -v pfx="${pkgveropt:-}" '
         BEGIN { RS=""; FS="\n" }
         {
             p=""; v=""; u=""
@@ -49,7 +65,22 @@ get_pkg_from_tree_index() {
         END {
             if (best_v != "") print best_v "\t" best_u
         }
-    ' /uny/cache/fruits.idx)" || return 1
+    ' "$lookup_file"
+}
+
+get_pkg_from_tree_index() {
+    fresh_idx="/uny/cache/fresh-fruits.idx"
+    [ -s "$fresh_idx" ] || fresh_idx="/uny/cache/fruits.idx"
+    [ -s "$fresh_idx" ] || return 1
+    idx_res="$(uny_lookup_index_file "$fresh_idx")" || idx_res=""
+    if [ -z "$idx_res" ] && [ -n "${pkgveropt:-}" ]; then
+        if [ ! -s /uny/cache/stored-fruits.idx ] || [ "${UNY_INDEX_TTL:-300}" -gt 0 ] 2>/dev/null; then
+            uny_fetch_index_file "stored-fruits.idx" "/uny/cache/stored-fruits.idx" || true
+        fi
+        if [ -s /uny/cache/stored-fruits.idx ]; then
+            idx_res="$(uny_lookup_index_file /uny/cache/stored-fruits.idx)" || idx_res=""
+        fi
+    fi
     [ -n "$idx_res" ] || return 1
     pkgver="$(printf '%s' "$idx_res" | cut -f1)"
     idx_url="$(printf '%s' "$idx_res" | cut -f2)"
