@@ -12,7 +12,7 @@
 
 ## Ecosystem
 
-- **[`unypkg/root`](https://github.com/unypkg/root)** — *the roots*: bootstrap toolchain and `/uny` base rootfs (`seedling`, `sapling`, `timber`).
+- **[`unypkg/root`](https://github.com/unypkg/root)** — *the roots*: bootstrap toolchain and `/uny` base rootfs (`seedling`, `sapling`, `trunk`).
 - **[`unypkg/tree`](https://github.com/unypkg/tree)** — *the branches & buds*: package recipes (`buds/`), build helpers (`tend/`), and `harvest/fruits.idx`.
 - **[`unypkg/fruits`](https://github.com/unypkg/fruits)** — *the harvest*: centralized split `.tar.zst` binary packages (`runtime`, `-dev`, `-doc`).
 - **[`unypkg/unypkg`](https://github.com/unypkg/unypkg)** — *the gardener*: `unyp` and `unyc`.
