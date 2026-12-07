@@ -181,3 +181,205 @@ update_unypkg() {
         exit 1
     fi
 }
+
+_uny_has_nux_path() {
+    grep -qE '(^|[^[:alnum:]_])(/uny)?/nux/bin([^[:alnum:]_]|$)' "$1" 2>/dev/null
+}
+
+_uny_append_path_posix() {
+    _target="$1"
+    [ -f "$_target" ] || return 0
+    _uny_has_nux_path "$_target" && return 0
+    cat >>"$_target" <<'EOF'
+
+# Added by unypkg
+case ":${PATH:-}:" in
+    *:/uny/nux/bin:*) ;;
+    *) export PATH="/uny/nux/bin${PATH:+:$PATH}" ;;
+esac
+EOF
+}
+
+_uny_append_path_fish() {
+    _target="$1"
+    [ -f "$_target" ] || return 0
+    _uny_has_nux_path "$_target" && return 0
+    cat >>"$_target" <<'EOF'
+
+# Added by unypkg
+if not contains /uny/nux/bin $PATH
+    set -gx PATH /uny/nux/bin $PATH
+end
+EOF
+}
+
+_uny_append_path_csh() {
+    _target="$1"
+    [ -f "$_target" ] || return 0
+    _uny_has_nux_path "$_target" && return 0
+    cat >>"$_target" <<'EOF'
+
+# Added by unypkg
+if ( "${PATH}" !~ */uny/nux/bin* ) then
+    setenv PATH "/uny/nux/bin:${PATH}"
+endif
+EOF
+}
+
+_uny_detect_shells() {
+    _shells=""
+    _add_sh() {
+        _s="${1##*/}"
+        [ -n "$_s" ] || return 0
+        case " $_shells " in
+        *" $_s "*) ;;
+        *) _shells="${_shells:+$_shells }$_s" ;;
+        esac
+    }
+
+    if [ -r /etc/shells ]; then
+        while IFS= read -r _line; do
+            case "$_line" in
+            "" | \#*) continue ;;
+            *) _add_sh "$_line" ;;
+            esac
+        done </etc/shells
+    fi
+
+    if [ -r /etc/passwd ]; then
+        while IFS=: read -r _u _p _uid _gid _g _h _sh; do
+            [ -n "$_sh" ] || continue
+            case "$_sh" in
+            */nologin | */false | */sync | */halt | */shutdown) continue ;;
+            *) _add_sh "$_sh" ;;
+            esac
+        done </etc/passwd
+    fi
+
+    for _cand in sh bash dash ash zsh ksh mksh fish csh tcsh; do
+        if command -v "$_cand" >/dev/null 2>&1; then
+            _add_sh "$_cand"
+        fi
+    done
+
+    printf '%s\n' "$_shells"
+}
+
+uny_configure_path() {
+    _detected_shells="$(_uny_detect_shells)"
+
+    # 1. System-wide /etc/profile.d drop-ins
+    if [ -d /etc/profile.d ]; then
+        if [ ! -e /etc/profile.d/unypkg.sh ]; then
+            cat >/etc/profile.d/unypkg.sh <<'EOF'
+# Added by unypkg
+case ":${PATH:-}:" in
+    *:/uny/nux/bin:*) ;;
+    *) export PATH="/uny/nux/bin${PATH:+:$PATH}" ;;
+esac
+EOF
+            chmod 644 /etc/profile.d/unypkg.sh 2>/dev/null || true
+        fi
+        case " $_detected_shells " in
+        *" csh "* | *" tcsh "*)
+            if [ ! -e /etc/profile.d/unypkg.csh ]; then
+                cat >/etc/profile.d/unypkg.csh <<'EOF'
+# Added by unypkg
+if ( "${PATH}" !~ */uny/nux/bin* ) then
+    setenv PATH "/uny/nux/bin:${PATH}"
+endif
+EOF
+                chmod 644 /etc/profile.d/unypkg.csh 2>/dev/null || true
+            fi
+            ;;
+        esac
+    fi
+
+    # 2. Fallback for /etc/profile if it does not source /etc/profile.d
+    if [ -f /etc/profile ] && ! grep -q 'profile\.d' /etc/profile 2>/dev/null; then
+        _uny_append_path_posix /etc/profile
+    fi
+
+    # 3. System-wide shell rc/env files
+    for _rc in /etc/bash.bashrc /etc/bashrc /etc/zsh/zshenv /etc/zshenv /etc/zsh/zprofile /etc/zprofile /etc/zsh/zshrc /etc/zshrc /etc/shinit; do
+        _uny_append_path_posix "$_rc"
+    done
+
+    if [ -d /etc/zsh ] && [ ! -e /etc/zsh/zshenv ] && ! _uny_has_nux_path /etc/zsh/zshrc && ! _uny_has_nux_path /etc/zsh/zprofile; then
+        cat >/etc/zsh/zshenv <<'EOF'
+# Added by unypkg
+case ":${PATH:-}:" in
+    *:/uny/nux/bin:*) ;;
+    *) export PATH="/uny/nux/bin${PATH:+:$PATH}" ;;
+esac
+EOF
+        chmod 644 /etc/zsh/zshenv 2>/dev/null || true
+    fi
+
+    if [ -d /etc/fish ] || case " $_detected_shells " in *" fish "*) true ;; *) false ;; esac; then
+        if [ -d /etc/fish ] || [ -d /etc/fish/conf.d ]; then
+            mkdir -p /etc/fish/conf.d
+            if [ ! -e /etc/fish/conf.d/unypkg.fish ]; then
+                cat >/etc/fish/conf.d/unypkg.fish <<'EOF'
+# Added by unypkg
+if not contains /uny/nux/bin $PATH
+    set -gx PATH /uny/nux/bin $PATH
+end
+EOF
+                chmod 644 /etc/fish/conf.d/unypkg.fish 2>/dev/null || true
+            fi
+        fi
+        _uny_append_path_fish /etc/fish/config.fish
+    fi
+
+    for _rc in /etc/csh.cshrc /etc/csh.login /etc/cshrc; do
+        _uny_append_path_csh "$_rc"
+    done
+
+    # 4. PAM /etc/environment
+    if [ -f /etc/environment ] && ! _uny_has_nux_path /etc/environment; then
+        if grep -q '^PATH=' /etc/environment 2>/dev/null; then
+            _env_tmp="/tmp/.uny_env_$$"
+            awk '
+                BEGIN { done = 0 }
+                !done && /^PATH="/ { sub(/^PATH="/, "PATH=\"/uny/nux/bin:"); done = 1 }
+                !done && /^PATH='\''/ { sub(/^PATH='\''/, "PATH='\''/uny/nux/bin:"); done = 1 }
+                !done && /^PATH=[^"'\'']/ { sub(/^PATH=/, "PATH=/uny/nux/bin:"); done = 1 }
+                { print }
+            ' /etc/environment >"$_env_tmp" && cat "$_env_tmp" >/etc/environment
+            rm -f "$_env_tmp"
+        fi
+    fi
+
+    # 5. User profile/rc files discovered from /etc/passwd
+    if [ -r /etc/passwd ]; then
+        while IFS=: read -r _u _p _uid _gid _g _home _sh; do
+            [ -n "$_home" ] && [ "$_home" != "/" ] && [ -d "$_home" ] || continue
+            case "$_sh" in
+            "" | */nologin | */false | */sync | */halt | */shutdown) continue ;;
+            esac
+            _sh_name="${_sh##*/}"
+            _uny_append_path_posix "$_home/.profile"
+            case "$_sh_name" in
+            bash)
+                for _rc in "$_home/.bashrc" "$_home/.bash_profile" "$_home/.bash_login"; do
+                    _uny_append_path_posix "$_rc"
+                done
+                ;;
+            zsh)
+                for _rc in "$_home/.zshenv" "$_home/.zprofile" "$_home/.zshrc"; do
+                    _uny_append_path_posix "$_rc"
+                done
+                ;;
+            fish)
+                _uny_append_path_fish "$_home/.config/fish/config.fish"
+                ;;
+            csh | tcsh)
+                for _rc in "$_home/.cshrc" "$_home/.tcshrc" "$_home/.login"; do
+                    _uny_append_path_csh "$_rc"
+                done
+                ;;
+            esac
+        done </etc/passwd
+    fi
+}

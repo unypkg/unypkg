@@ -42,11 +42,17 @@ done
 ln -sfn /nux /uny/uny/nux 2>/dev/null || true
 
 ref="${UNY_UNYPKG_REF:-release}"
-fn_code="$(wget -q "https://raw.githubusercontent.com/unypkg/unypkg/refs/heads/${ref}/fn" -O-)"
-eval "$fn_code"
+core_code="$(wget -q "https://raw.githubusercontent.com/unypkg/unypkg/refs/heads/${ref}/lib/core.sh" -O-)"
+if [ -z "$core_code" ]; then
+    echo "Failed to download unypkg lib/core.sh from ref '${ref}'." >&2
+    exit 1
+fi
+eval "$core_code"
 
 if [ "$1" = "buildsys" ]; then
     echo "Downloading and installing unypkg base system."
+    index_code="$(wget -q "https://raw.githubusercontent.com/unypkg/unypkg/refs/heads/${ref}/lib/index.sh" -O-)"
+    eval "$index_code"
     pkg=base
     get_pkg_release_version_and_download_url
     wget -q "$download_url/unypkg-$pkg-$pkg_release.tar.xz" -O- |
@@ -54,15 +60,18 @@ if [ "$1" = "buildsys" ]; then
 fi
 
 [ -d /uny/git/unypkg ] && rm -rf /uny/git/unypkg
-mkdir -p /uny/git/unypkg
-ln -sf /uny/pkg/unypkg/fn /uny/git/unypkg/fn
 
 echo "Downloading and installing the unypkg script itself."
 export unypkg_install_dir=/uny/pkg/unypkg
 update_unypkg
+uny_configure_path
 
 tee /uny/uny/root/.profile >/dev/null <<'EOF'
-. /uny/pkg/unypkg/fn
+. /uny/pkg/unypkg/lib/core.sh
+case ":${PATH:-}:" in
+    *:/uny/nux/bin:*) ;;
+    *) export PATH="/uny/nux/bin${PATH:+:$PATH}" ;;
+esac
 EOF
 
 echo
