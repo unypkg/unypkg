@@ -56,7 +56,8 @@ jobs:
                     mkdir -p /uny/bin /uny/usr/bin /uny/lib
                     cp /bin/busybox /uny/bin/busybox
                     ln -sf /bin/busybox /uny/bin/sh
-                    ln -sf /bin/busybox /uny/bin/bash
+                    printf '#!/bin/sh\nexec /bin/busybox ash "$@"\n' >/uny/bin/bash
+                    chmod +x /uny/bin/bash
                     ln -sf /bin/busybox /uny/usr/bin/env
                     cp -a /lib/ld-musl-* /uny/lib/
                     unyc -c "echo unyc-ash-ok" | grep -q "unyc-ash-ok"
