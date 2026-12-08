@@ -1,6 +1,6 @@
 # unypkg
 
-> *A universal, simple, and classical Linux package manager.*
+> *Universal, pure and minimalist Linux package manager.*
 
 `unypkg` is a POSIX shell and `awk` package manager built around isolated package prefixes, relative RPATH resolution, and atomic generations.
 
