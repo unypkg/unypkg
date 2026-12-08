@@ -17,6 +17,7 @@ Commands:
   sync [snapshot]             Materialize generation from /uny/ver/manifest
   rollback, rb [gen]          Switch /uny/nux to a previous generation
   gc [keep]                   Prune old generations and unreferenced packages
+  autoremove, ar              Remove superseded older package versions
   verify                      Check symlinks, shared libs, and RPATHs
   status, st                  Show active generation and available generations
   list, ls                    List installed packages

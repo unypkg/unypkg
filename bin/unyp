@@ -439,9 +439,26 @@ unyp_gc() {
                     esac
                 done
             fi
+            for _rfile in "/uny/pkg/$_pkg_key/meta/rdep" "/uny/pkg/$_pkg_key/.uny/rdep"; do
+                [ -s "$_rfile" ] || continue
+                while IFS= read -r _rdep; do
+                    [ -n "$_rdep" ] || continue
+                    _dep_key="${_rdep#unypkg/}"
+                    if [ -d "/uny/pkg/$_dep_key" ] && ! grep -Fxq "$_dep_key" "$_live_file"; then
+                        echo "$_dep_key" >>"$_live_file"
+                        echo "$_dep_key" >>"$_next_queue"
+                    fi
+                done <"$_rfile"
+            done
         done <"$_queue_file"
         mv -f "$_next_queue" "$_queue_file"
     done
+
+    if [ ! -s "$_live_file" ]; then
+        echo "No live generation symlinks found under /uny/ver; skipping /uny/pkg garbage collection (use 'unyp autoremove' to prune superseded versions)." >&2
+        rm -f "$_live_file" "$_queue_file"
+        return 0
+    fi
 
     for _pkg_dir in /uny/pkg/*/*; do
         [ -d "$_pkg_dir" ] || continue
@@ -455,6 +472,49 @@ unyp_gc() {
         fi
     done
     rm -f "$_live_file" "$_queue_file"
+}
+
+unyp_autoremove() {
+    _idx_file="$(uny_active_index_file 2>/dev/null || true)"
+    _removed=0
+    for _pdir in /uny/pkg/*; do
+        [ -d "$_pdir" ] || continue
+        _p="$(basename "$_pdir")"
+        [ "$_p" = "unypkg" ] && continue
+
+        _vers="$(find "$_pdir" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2>/dev/null | sort -V)"
+        _count="$(printf '%s\n' "$_vers" | grep -c . || true)"
+        [ "$_count" -gt 1 ] || continue
+
+        _series_count=1
+        if [ -n "$_idx_file" ] && [ -s "$_idx_file" ]; then
+            _series_count="$(awk -v p="$_p" 'BEGIN{RS="";FS="\n";c=0}{for(i=1;i<=NF;i++)if($i=="P:"p){c++;break}}END{print c}' "$_idx_file")"
+        fi
+
+        if [ "${_series_count:-1}" -gt 1 ]; then
+            # Keep newest version per major.minor series
+            _keep_list="$(printf '%s\n' "$_vers" | awk -F. '{s=(NF>=2?$1"."$2:$1); latest[s]=$0} END{for(k in latest) print latest[k]}')"
+        else
+            _keep_list="$(printf '%s\n' "$_vers" | tail -n 1)"
+        fi
+
+        for _v in $_vers; do
+            printf '%s\n' "$_keep_list" | grep -Fxq "$_v" && continue
+            _in_use="no"
+            for _rfile in /uny/pkg/*/*/meta/rdep /uny/pkg/*/*/.uny/rdep; do
+                [ -s "$_rfile" ] || continue
+                if grep -qE "^(unypkg/)?${_p}/${_v}\$" "$_rfile" 2>/dev/null; then
+                    _in_use="yes"
+                    break
+                fi
+            done
+            [ "$_in_use" = "yes" ] && continue
+            echo "Removing superseded package: ${_p}/${_v}"
+            rm -rf "${_pdir}/${_v}"
+            _removed=$((_removed + 1))
+        done
+    done
+    [ "$_removed" -eq 0 ] && echo "No superseded package versions to remove."
 }
 
 unyp_verify() {
@@ -562,6 +622,9 @@ rb | rollback)
 gc)
     shift
     unyp_gc "$@"
+    ;;
+autoremove | ar)
+    unyp_autoremove
     ;;
 verify)
     unyp_verify
