@@ -570,7 +570,19 @@ list_packages() {
     ls -1d /uny/pkg/*/* 2>/dev/null || true
 }
 
+unyp_version() {
+    if [ -L /uny/pkg/unypkg/bin ]; then
+        _ver_link="$(readlink /uny/pkg/unypkg/bin)"
+        printf 'unypkg/%s\n' "${_ver_link%%/bin}"
+    else
+        _ver_base="$(basename "$unypkg_install_dir")"
+        [ "$_ver_base" = "unypkg" ] && _ver_base="unknown"
+        printf 'unypkg/%s\n' "$_ver_base"
+    fi
+}
+
 unyp_status() {
+    echo "Version: $(unyp_version)"
     _nux_link="$(uny_nux_path)"
     if [ -L "$_nux_link" ]; then
         echo "Active generation: $(readlink "$_nux_link")"
@@ -648,6 +660,9 @@ u | update)
 uu | upd | upduny | update-unypkg)
     update_unypkg
     exit 0
+    ;;
+-V | --version | version)
+    unyp_version
     ;;
 *)
     print_help_unyp

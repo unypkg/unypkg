@@ -23,6 +23,7 @@ Commands:
   list, ls                    List installed packages
   update, u                   Refresh harvest index (/uny/cache/fresh-fruits.idx)
   update-unypkg, uu           Self-update unypkg from GitHub
+  version, -V, --version      Show active unypkg branch/version
 
 Package specs (<spec>):
   <pkg>                       Latest run package (e.g. openssl, openssl/latest)

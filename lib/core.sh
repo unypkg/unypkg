@@ -170,23 +170,42 @@ uny_http_get() {
 update_unypkg() {
     echo "Updating the unypkg script."
     ref="${UNY_UNYPKG_REF:-release}"
-    cd "$unypkg_install_dir" || exit 1
-    uny_http_get "https://github.com/unypkg/unypkg/archive/refs/heads/${ref}.tar.gz" | tar xz
-    update_success="$?"
-    cp -a "unypkg-${ref}"/* .
-    rm -rf "unypkg-${ref}"
-    chmod +x "$unypkg_install_dir"/bin/unyp "$unypkg_install_dir"/bin/unyc "$unypkg_install_dir"/bin/which
-    ln -sf "$unypkg_install_dir"/bin/unyp /bin/unyp
-    ln -sf "$unypkg_install_dir"/bin/unyc /bin/unyc
-    if [ -d /uny/nux/bin ] && [ ! -e /uny/nux/bin/which ]; then
-        ln -sf "$unypkg_install_dir"/bin/which /uny/nux/bin/which
-    fi
-    if [ "$update_success" = 0 ]; then
-        echo "Successfully updated unypkg."
-    else
-        echo "Something went wrong, unypkg did not update right."
+    _base_dir="/uny/pkg/unypkg"
+    mkdir -p "$_base_dir"
+    _tmp_dir="${_base_dir}/.tmp-$$"
+    rm -rf "$_tmp_dir"
+    mkdir -p "$_tmp_dir"
+    if ! uny_http_get "https://github.com/unypkg/unypkg/archive/refs/heads/${ref}.tar.gz" | tar xz -C "$_tmp_dir"; then
+        rm -rf "$_tmp_dir"
+        echo "Something went wrong, unypkg did not update right." >&2
         exit 1
     fi
+    if [ ! -d "$_tmp_dir/unypkg-${ref}/bin" ]; then
+        rm -rf "$_tmp_dir"
+        echo "Something went wrong, unypkg did not update right." >&2
+        exit 1
+    fi
+
+    rm -rf "${_base_dir:?}/${ref:?}"
+    mv -f "$_tmp_dir/unypkg-${ref}" "${_base_dir}/${ref}"
+    rm -rf "$_tmp_dir"
+
+    for _legacy in bin lib inst README.md .github; do
+        if [ -d "${_base_dir}/${_legacy}" ] && [ ! -L "${_base_dir}/${_legacy}" ]; then
+            rm -rf "${_base_dir:?}/${_legacy:?}"
+        fi
+    done
+    ln -sfn "${ref}/bin" "${_base_dir}/bin"
+    ln -sfn "${ref}/lib" "${_base_dir}/lib"
+    ln -sfn "${ref}/inst" "${_base_dir}/inst"
+
+    chmod +x "${_base_dir}/${ref}/bin/unyp" "${_base_dir}/${ref}/bin/unyc" "${_base_dir}/${ref}/bin/which"
+    ln -sf "${_base_dir}/bin/unyp" /bin/unyp
+    ln -sf "${_base_dir}/bin/unyc" /bin/unyc
+    if [ -d /uny/nux/bin ] && [ ! -e /uny/nux/bin/which ]; then
+        ln -sf "${_base_dir}/bin/which" /uny/nux/bin/which
+    fi
+    echo "Successfully updated unypkg (${ref})."
 }
 
 _uny_has_nux_path() {
