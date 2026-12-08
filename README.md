@@ -10,6 +10,20 @@
 - **Split packages & subpath installs**: Binary fruits are split into run, development, documentation, and source archives. Single files or subpaths can be extracted without downloading or unpacking unused parts.
 - **Atomic generations**: System-wide installs materialize symlink generations under `/uny/ver` and switch `/uny/nux` atomically, with rollback and garbage collection.
 
+## Install
+
+Run as `root` (requires `wget`, `tar`, `grep`, `sed`, and `xz`):
+
+```sh
+wget -qO- https://raw.githubusercontent.com/unypkg/unypkg/release/inst | sh
+```
+
+To also install the full build-ready `/uny` rootfs (`trunk`), run:
+
+```sh
+unyp install trunk
+```
+
 ## Components
 
 | Path | Role |
