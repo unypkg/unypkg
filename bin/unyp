@@ -76,25 +76,6 @@ install_packages() {
                         _dep_rel="$(printf '%s' "$_dep" | tr '/' '-')"
                         printf '%s    %s: Already installed\n' "${UNY_INDENT:-}" "$_dep_rel"
                     fi
-
-                    for _dep_link in "/uny/pkg/${pkg}/${pkgver}/dep"/*; do
-                        [ -L "$_dep_link" ] && [ ! -e "$_dep_link" ] || continue
-                        _orig_target="$(readlink "$_dep_link" 2>/dev/null || true)"
-                        case "$_orig_target" in
-                        /uny/pkg/"${_dep_pkg}"/*)
-                            _actual_dep_dir="$(uny_latest_pkg_dir "$_dep_pkg" 2>/dev/null || true)"
-                            if [ -n "$_actual_dep_dir" ]; then
-                                _rel_lib="${_orig_target#/uny/pkg/"${_dep_pkg}"/*/}"
-                                _soname_lib="lib/$(basename "$_dep_link")"
-                                if [ -e "${_actual_dep_dir}/${_rel_lib}" ]; then
-                                    ln -sfn "${_actual_dep_dir}/${_rel_lib}" "$_dep_link"
-                                elif [ -e "${_actual_dep_dir}/${_soname_lib}" ]; then
-                                    ln -sfn "${_actual_dep_dir}/${_soname_lib}" "$_dep_link"
-                                fi
-                            fi
-                            ;;
-                        esac
-                    done
                 done <"$_rdep_file"
 
                 if [ "$_tty_single" = "yes" ]; then
@@ -103,6 +84,27 @@ install_packages() {
             elif [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
                 printf '\n'
             fi
+
+            for _dep_link in "/uny/pkg/${pkg}/${pkgver}/dep"/*; do
+                [ -L "$_dep_link" ] && [ ! -e "$_dep_link" ] || continue
+                _orig_target="$(readlink "$_dep_link" 2>/dev/null || true)"
+                case "$_orig_target" in
+                /uny/pkg/*/*)
+                    _link_rel="${_orig_target#/uny/pkg/}"
+                    _dep_pkg="${_link_rel%%/*}"
+                    _actual_dep_dir="$(uny_latest_pkg_dir "$_dep_pkg" 2>/dev/null || true)"
+                    if [ -n "$_actual_dep_dir" ]; then
+                        _rel_lib="${_link_rel#*/}"
+                        _soname_lib="lib/$(basename "$_dep_link")"
+                        if [ -e "${_actual_dep_dir}/${_rel_lib}" ]; then
+                            ln -sfn "${_actual_dep_dir}/${_rel_lib}" "$_dep_link"
+                        elif [ -e "${_actual_dep_dir}/${_soname_lib}" ]; then
+                            ln -sfn "${_actual_dep_dir}/${_soname_lib}" "$_dep_link"
+                        fi
+                    fi
+                    ;;
+                esac
+            done
         elif [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
             printf '\n'
         fi
