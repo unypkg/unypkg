@@ -10,13 +10,17 @@ Options:
 Commands:
   install, i <spec...>        Download and install packages
   system-install, si <spec>   Install packages and switch /uny/nux generation
-  sync | upgrade [snapshot]   Materialize generation from /uny/ver/manifest
+  upgrade [pkg...]            Upgrade installed packages (preserving split parts)
+  remove, rm [-f] <pkg...>    Remove installed packages
+  search, s [-a] [query]      Search fresh-fruits.idx (-a includes stored-fruits.idx)
+  info, show <pkg[/ver]>      Show package metadata from fruit index
+  sync [snapshot]             Materialize generation from /uny/ver/manifest
   rollback, rb [gen]          Switch /uny/nux to a previous generation
   gc [keep]                   Prune old generations and unreferenced packages
   verify                      Check symlinks, shared libs, and RPATHs
   status, st                  Show active generation and available generations
   list, ls                    List installed packages
-  update, u                   Refresh harvest index (/uny/cache/fruits.idx)
+  update, u                   Refresh harvest index (/uny/cache/fresh-fruits.idx)
   update-unypkg, uu           Self-update unypkg from GitHub
 
 Package specs (<spec>):

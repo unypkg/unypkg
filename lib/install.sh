@@ -154,24 +154,33 @@ download_and_install() {
         fi
 
         if [ -z "${pkg_subpath:-}" ]; then
+            _installed_parts="run"
             if [ "${want_dev:-no}" = "yes" ] && fetch_cached_fruit "${pkg}-dev-${pkgver}.tar.zst"; then
                 if ! extract_fruit_archive "${pkg}-dev-${pkgver}.tar.zst" "$_pkg_dest"; then
                     [ -t 1 ] && printf '\n'
                     return 1
                 fi
+                _installed_parts="${_installed_parts} dev"
             fi
             if [ "${want_doc:-no}" = "yes" ] && fetch_cached_fruit "${pkg}-doc-${pkgver}.tar.zst"; then
                 if ! extract_fruit_archive "${pkg}-doc-${pkgver}.tar.zst" "$_pkg_dest"; then
                     [ -t 1 ] && printf '\n'
                     return 1
                 fi
+                _installed_parts="${_installed_parts} doc"
             fi
             if [ "${want_src:-no}" = "yes" ] && fetch_cached_fruit "${pkg}-src-${pkgver}.tar.zst"; then
                 if ! extract_fruit_archive "${pkg}-src-${pkgver}.tar.zst" "${_pkg_dest}/src"; then
                     [ -t 1 ] && printf '\n'
                     return 1
                 fi
+                _installed_parts="${_installed_parts} src"
             fi
+            mkdir -p "${_pkg_dest}/meta"
+            if [ -f "${_pkg_dest}/meta/parts" ]; then
+                _installed_parts="$(cat "${_pkg_dest}/meta/parts") ${_installed_parts}"
+            fi
+            printf '%s\n' "$_installed_parts" | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' ' | sed 's/ $/\n/' >"${_pkg_dest}/meta/parts"
         fi
         [ -t 1 ] && printf '\r\033[K%s: Installed\n' "$_dl_prefix"
         return 0

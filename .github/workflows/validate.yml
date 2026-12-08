@@ -15,3 +15,55 @@ jobs:
               run: |
                   sh -n bin/unyp bin/unyc lib/*.sh inst
                   shellcheck -S warning -s sh bin/unyp bin/unyc lib/*.sh inst
+
+    smoke-busybox:
+        needs: validate
+        runs-on: ubuntu-latest
+        container:
+            image: alpine:3.21
+        steps:
+            - name: Install minimal bootstrap tools
+              run: apk add --no-cache git wget tar xz zstd ca-certificates
+
+            - uses: actions/checkout@v7
+
+            - name: Smoke test inst, unyp, and unyc under BusyBox ash
+              run: |
+                  # Verify /bin/sh is BusyBox ash
+                  /bin/sh --help 2>&1 | head -n 1 || true
+
+                  # Test inst bootstrap (with local repo overlay to test PR/branch changes)
+                  UNY_ALLOW_REINSTALL=yes UNY_UNYPKG_REF="${GITHUB_REF_NAME:-main}" sh ./inst
+                  cp -a bin lib inst /uny/pkg/unypkg/
+                  chmod +x /uny/pkg/unypkg/bin/unyp /uny/pkg/unypkg/bin/unyc
+                  ln -sf /uny/pkg/unypkg/bin/unyp /usr/local/bin/unyp
+                  ln -sf /uny/pkg/unypkg/bin/unyc /usr/local/bin/unyc
+
+                  # Test index update, search, info
+                  unyp update
+                  unyp search yq
+                  unyp info yq
+
+                  # Test system-install, verify, status, rollback, upgrade, remove
+                  unyp si yq
+                  test -x /uny/nux/bin/yq
+                  /uny/nux/bin/yq --version
+                  unyp verify
+                  unyp status
+
+                  # Second generation so rollback has a target
+                  unyp si rclone
+                  unyp status
+                  unyp rollback
+                  unyp status
+
+                  # Test upgrade (no-op) and remove
+                  unyp upgrade
+                  unyp remove yq rclone
+                  unyp gc 1
+
+                  # Test unyc chroot wrapper with minimal /uny/bin/sh
+                  mkdir -p /uny/bin
+                  cp /bin/busybox /uny/bin/sh
+                  ln -sf /bin/sh /uny/bin/busybox
+                  unyc -c 'echo unyc-ash-ok' | grep -q 'unyc-ash-ok'

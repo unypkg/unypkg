@@ -92,7 +92,7 @@ system_install_packages() {
     uny_materialize_generation "$_next_gen"
 }
 
-unyp_sync_or_upgrade() {
+unyp_sync() {
     _snapshot="${1:-}"
     if [ -z "$_snapshot" ]; then
         _snapshot="$(date -u +"%Y.%m")-b${GITHUB_RUN_NUMBER:-${GITHUB_RUN_ID:-0}}"
@@ -100,6 +100,236 @@ unyp_sync_or_upgrade() {
     _next_gen="${_snapshot}-l0"
     uny_materialize_generation "$_next_gen"
     echo "Switched /uny/nux -> /uny/ver/$_next_gen"
+}
+
+uny_detect_installed_parts() {
+    _pkg_dir="$1"
+    if [ -s "${_pkg_dir}/meta/parts" ]; then
+        cat "${_pkg_dir}/meta/parts"
+        return 0
+    fi
+    _parts="run"
+    if [ -d "${_pkg_dir}/include" ] || [ -d "${_pkg_dir}/lib/pkgconfig" ]; then
+        _parts="${_parts} dev"
+    fi
+    if [ -d "${_pkg_dir}/share/doc" ] || [ -d "${_pkg_dir}/share/man" ] || [ -d "${_pkg_dir}/share/info" ]; then
+        _parts="${_parts} doc"
+    fi
+    printf '%s\n' "$_parts"
+}
+
+unyp_upgrade() {
+    if [ "${UNY_INDEX_TTL:-300}" -gt 0 ] 2>/dev/null; then
+        uny_refresh_index 2>/dev/null || uny_ensure_index 2>/dev/null || true
+    else
+        uny_ensure_index 2>/dev/null || true
+    fi
+    _idx_file="$(uny_active_index_file)" || {
+        echo "No fruit index available. Run 'unyp update' first." >&2
+        return 1
+    }
+
+    _targets=""
+    if [ $# -gt 0 ]; then
+        for _arg in "$@"; do
+            _targets="${_targets}${_arg}
+"
+        done
+    else
+        for _pdir in /uny/pkg/*; do
+            [ -d "$_pdir" ] || continue
+            _p="$(basename "$_pdir")"
+            [ "$_p" = "unypkg" ] && continue
+            _targets="${_targets}${_p}
+"
+        done
+    fi
+
+    _upgraded=0
+    _tmp_targets="/tmp/.uny_upg_$$"
+    printf '%s' "$_targets" >"$_tmp_targets"
+    while IFS= read -r _spec; do
+        [ -n "$_spec" ] || continue
+        _p="${_spec%%/*}"
+        _pfx=""
+        case "$_spec" in
+        */*) _pfx="${_spec#*/}" ;;
+        esac
+
+        if [ ! -d "/uny/pkg/$_p" ]; then
+            echo "Package '$_p' is not installed; skipping." >&2
+            continue
+        fi
+
+        _inst_vers="$(find "/uny/pkg/$_p" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2>/dev/null | sort -V)"
+        [ -n "$_inst_vers" ] || continue
+
+        _series_count="$(awk -v p="$_p" 'BEGIN{RS="";FS="\n";c=0}{for(i=1;i<=NF;i++)if($i=="P:"p){c++;break}}END{print c}' "$_idx_file")"
+
+        for _inst_ver in $_inst_vers; do
+            _lookup_pfx="$_pfx"
+            if [ -z "$_lookup_pfx" ] && [ "${_series_count:-0}" -gt 1 ]; then
+                # Multi-series package (e.g. php 7.4/8.4/8.5): stay within installed major.minor series
+                _lookup_pfx="$(printf '%s' "$_inst_ver" | awk -F. '{if (NF>=2) print $1"."$2"."; else print $1}')"
+            fi
+
+            pkg="$_p"
+            pkgveropt="$_lookup_pfx"
+            _res="$(uny_lookup_index_file "$_idx_file")" || _res=""
+            [ -n "$_res" ] || continue
+            _avail_ver="$(printf '%s' "$_res" | cut -f1)"
+            [ -n "$_avail_ver" ] || continue
+            [ "$_avail_ver" != "$_inst_ver" ] || continue
+
+            _newest="$(printf '%s\n%s\n' "$_inst_ver" "$_avail_ver" | sort -V | tail -n 1)"
+            if [ "$_newest" != "$_avail_ver" ]; then
+                continue
+            fi
+
+            _parts="$(uny_detect_installed_parts "/uny/pkg/${_p}/${_inst_ver}")"
+            _install_spec="${_p}/${_avail_ver}"
+            for _part in $_parts; do
+                case "$_part" in
+                dev) _install_spec="${_install_spec}/dev" ;;
+                doc) _install_spec="${_install_spec}/doc" ;;
+                src) _install_spec="${_install_spec}/src" ;;
+                esac
+            done
+            echo "Upgrading ${_p}: ${_inst_ver} -> ${_avail_ver} (${_parts})"
+            install_packages "$_install_spec"
+            _upgraded=$((_upgraded + 1))
+        done
+    done <"$_tmp_targets"
+    rm -f "$_tmp_targets"
+
+    if [ "$_upgraded" -eq 0 ]; then
+        echo "All installed packages are up to date."
+    fi
+
+    _nux_link="$(uny_nux_path)"
+    if [ -L "$_nux_link" ] || [ -f /uny/ver/manifest ] || [ -f /uny/ver/local ]; then
+        if [ "$_upgraded" -gt 0 ] || [ ! -L "$_nux_link" ]; then
+            if [ -L "$_nux_link" ]; then
+                _current_gen="$(basename "$(readlink "$_nux_link")")"
+                _snapshot="${_current_gen%-*}"
+                _local_rev="${_current_gen##*-l}"
+                _next_gen="${_snapshot}-l$((_local_rev + 1))"
+            else
+                _snapshot="$(date -u +"%Y.%m")-b${GITHUB_RUN_NUMBER:-${GITHUB_RUN_ID:-0}}"
+                _next_gen="${_snapshot}-l0"
+            fi
+            uny_materialize_generation "$_next_gen"
+            echo "Switched ${_nux_link} -> /uny/ver/$_next_gen"
+        fi
+    fi
+}
+
+unyp_remove() {
+    _force="no"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        -f | --force)
+            _force="yes"
+            shift
+            ;;
+        *) break ;;
+        esac
+    done
+
+    if [ $# -eq 0 ]; then
+        echo "Usage: unyp remove [-f|--force] <pkg[/ver]...>" >&2
+        return 1
+    fi
+
+    _removed=0
+    for _spec in "$@"; do
+        _p="${_spec%%/*}"
+        _v=""
+        case "$_spec" in
+        */*) _v="${_spec#*/}" ;;
+        esac
+
+        if [ "$_p" = "unypkg" ]; then
+            echo "Refusing to remove unypkg itself." >&2
+            return 1
+        fi
+
+        if [ -n "$_v" ]; then
+            _target="/uny/pkg/${_p}/${_v}"
+            _match_pat="${_p}/${_v}"
+        else
+            _target="/uny/pkg/${_p}"
+            _match_pat="${_p}/"
+        fi
+
+        if [ ! -e "$_target" ]; then
+            echo "Not installed: $_spec" >&2
+            continue
+        fi
+
+        _rdep_hits=""
+        for _rfile in /uny/pkg/*/*/meta/rdep /uny/pkg/*/*/.uny/rdep; do
+            [ -s "$_rfile" ] || continue
+            _owner="${_rfile#/uny/pkg/}"
+            _owner_pkg="${_owner%%/*}"
+            [ "$_owner_pkg" = "$_p" ] && continue
+            if grep -qE "^(unypkg/)?${_match_pat}" "$_rfile" 2>/dev/null; then
+                _owner_ver="$(printf '%s' "$_owner" | cut -d/ -f2)"
+                _rdep_hits="${_rdep_hits} ${_owner_pkg}/${_owner_ver}"
+            fi
+        done
+
+        if [ -n "$_rdep_hits" ]; then
+            if [ "$_force" = "yes" ]; then
+                echo "Warning: ${_spec} is still required by:${_rdep_hits}" >&2
+            else
+                echo "Cannot remove ${_spec}: still required by:${_rdep_hits} (use -f to force)" >&2
+                return 1
+            fi
+        fi
+
+        rm -rf "$_target"
+        echo "Removed ${_spec}"
+        _removed=$((_removed + 1))
+
+        if [ -z "$_v" ] && [ -f /uny/ver/local ]; then
+            _tmp_local="/tmp/.uny_local_$$"
+            grep -vxE "\+ (unypkg/)?${_p}(/.*)?" /uny/ver/local >"$_tmp_local" || true
+            mv -f "$_tmp_local" /uny/ver/local
+        fi
+    done
+
+    _nux_link="$(uny_nux_path)"
+    if [ "$_removed" -gt 0 ] && [ -L "$_nux_link" ]; then
+        _current_gen="$(basename "$(readlink "$_nux_link")")"
+        _snapshot="${_current_gen%-*}"
+        _local_rev="${_current_gen##*-l}"
+        _next_gen="${_snapshot}-l$((_local_rev + 1))"
+        uny_materialize_generation "$_next_gen"
+        echo "Switched ${_nux_link} -> /uny/ver/$_next_gen"
+    fi
+}
+
+unyp_search() {
+    _use_stored="no"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        -a | --all)
+            _use_stored="yes"
+            shift
+            ;;
+        *) break ;;
+        esac
+    done
+    uny_search_index "${1:-}" "$_use_stored"
+}
+
+unyp_info() {
+    if [ -z "${1:-}" ]; then
+        echo "Usage: unyp info <pkg[/ver]>" >&2
+        return 1
+    fi
+    uny_info_index "$1"
 }
 
 unyp_rollback() {
@@ -274,9 +504,25 @@ si | sysi | sysinst | system-install)
     shift
     system_install_packages "$@"
     ;;
-sync | upgrade)
+sync)
     shift
-    unyp_sync_or_upgrade "$@"
+    unyp_sync "$@"
+    ;;
+upgrade)
+    shift
+    unyp_upgrade "$@"
+    ;;
+rm | remove | uninstall)
+    shift
+    unyp_remove "$@"
+    ;;
+s | search)
+    shift
+    unyp_search "$@"
+    ;;
+info | show)
+    shift
+    unyp_info "$@"
     ;;
 rb | rollback)
     shift

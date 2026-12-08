@@ -149,3 +149,140 @@ fetch_cached_fruit() {
     fi
     return 0
 }
+
+uny_active_index_file() {
+    if [ -s /uny/cache/fresh-fruits.idx ]; then
+        printf '/uny/cache/fresh-fruits.idx\n'
+    elif [ -s /uny/cache/fruits.idx ]; then
+        printf '/uny/cache/fruits.idx\n'
+    else
+        return 1
+    fi
+}
+
+uny_search_index() {
+    _query="$1"
+    _use_stored="${2:-no}"
+    uny_ensure_index 2>/dev/null || true
+    _idx_file="$(uny_active_index_file)" || {
+        echo "No fruit index available. Run 'unyp update' first." >&2
+        return 1
+    }
+    if [ "$_use_stored" = "yes" ]; then
+        if [ ! -s /uny/cache/stored-fruits.idx ]; then
+            uny_fetch_index_file "stored-fruits.idx" "/uny/cache/stored-fruits.idx" || true
+        fi
+        [ -s /uny/cache/stored-fruits.idx ] && _idx_file="/uny/cache/stored-fruits.idx"
+    fi
+
+    awk -v q="$_query" '
+        BEGIN { RS=""; FS="\n"; ql = tolower(q); found = 0 }
+        {
+            p=""; v=""; a=""; d=""
+            for (i = 1; i <= NF; i++) {
+                if (substr($i, 1, 2) == "P:") p = substr($i, 3)
+                else if (substr($i, 1, 2) == "V:") v = substr($i, 3)
+                else if (substr($i, 1, 2) == "A:") a = substr($i, 3)
+                else if (substr($i, 1, 2) == "D:") d = substr($i, 3)
+            }
+            if (p == "" || v == "") next
+            if (ql == "" || index(tolower(p), ql) > 0 || index(tolower(v), ql) > 0 || index(tolower(d), ql) > 0) {
+                found++
+                line = p "/" v
+                if (a != "") line = line " [" a "]"
+                print line
+            }
+        }
+        END { if (found == 0) exit 1 }
+    ' "$_idx_file" | while IFS= read -r _line; do
+        _p="${_line%%/*}"
+        if [ -d "/uny/pkg/$_p" ]; then
+            _inst="$(find "/uny/pkg/$_p" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2>/dev/null | sort -V | tr '\n' ',' | sed 's/,$//')"
+            if [ -n "$_inst" ]; then
+                printf '%s (installed: %s)\n' "$_line" "$_inst"
+                continue
+            fi
+        fi
+        printf '%s\n' "$_line"
+    done
+}
+
+uny_info_index() {
+    _spec="$1"
+    pkg="$_spec"
+    pkgveropt=""
+    case "$_spec" in
+    */*)
+        pkg="${_spec%%/*}"
+        pkgveropt="${_spec#*/}"
+        [ "$pkgveropt" = "latest" ] && pkgveropt=""
+        ;;
+    esac
+
+    uny_ensure_index 2>/dev/null || true
+    _idx_file="$(uny_active_index_file)" || {
+        echo "No fruit index available. Run 'unyp update' first." >&2
+        return 1
+    }
+
+    _stanza="$(awk -v pkg="$pkg" -v pfx="$pkgveropt" '
+        BEGIN { RS=""; FS="\n" }
+        {
+            p=""; v=""
+            for (i = 1; i <= NF; i++) {
+                if (substr($i, 1, 2) == "P:") p = substr($i, 3)
+                else if (substr($i, 1, 2) == "V:") v = substr($i, 3)
+            }
+            if (p == pkg && v != "" && (pfx == "" || index(v, pfx) == 1)) {
+                best = $0
+            }
+        }
+        END { if (best != "") print best }
+    ' "$_idx_file")"
+
+    if [ -z "$_stanza" ] && [ -n "$pkgveropt" ]; then
+        if [ ! -s /uny/cache/stored-fruits.idx ]; then
+            uny_fetch_index_file "stored-fruits.idx" "/uny/cache/stored-fruits.idx" || true
+        fi
+        if [ -s /uny/cache/stored-fruits.idx ]; then
+            _stanza="$(awk -v pkg="$pkg" -v pfx="$pkgveropt" '
+                BEGIN { RS=""; FS="\n" }
+                {
+                    p=""; v=""
+                    for (i = 1; i <= NF; i++) {
+                        if (substr($i, 1, 2) == "P:") p = substr($i, 3)
+                        else if (substr($i, 1, 2) == "V:") v = substr($i, 3)
+                    }
+                    if (p == pkg && v != "" && (pfx == "" || index(v, pfx) == 1)) {
+                        best = $0
+                    }
+                }
+                END { if (best != "") print best }
+            ' /uny/cache/stored-fruits.idx)"
+        fi
+    fi
+
+    if [ -z "$_stanza" ]; then
+        echo "Package not found in fruit index: $_spec" >&2
+        return 1
+    fi
+
+    printf '%s\n' "$_stanza" | awk -F: '
+        {
+            k = $1
+            v = substr($0, length(k) + 2)
+            if (k == "P") print "Package:      " v
+            else if (k == "V") print "Version:      " v
+            else if (k == "U") print "URL:          " v
+            else if (k == "A") print "Parts:        " v
+            else if (k == "D") print "Runtime Deps: " v
+            else if (k == "B") print "Build Deps:   " v
+            else if (k == "T") print "Toolchain:    " v
+            else if (k == "C") print "Commit:       " v
+        }
+    '
+    if [ -d "/uny/pkg/$pkg" ]; then
+        _inst="$(find "/uny/pkg/$pkg" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2>/dev/null | sort -V | tr '\n' ' ' | sed 's/ $//')"
+        [ -n "$_inst" ] && printf 'Installed:    %s\n' "$_inst"
+    fi
+}
