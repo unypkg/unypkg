@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # shellcheck disable=1091,2154,2034
 
-### Install unypkg (supports v2 layout when UNY_V2=yes)
+### Install unypkg
 
 echo "Downloading and installing the universal package manager unypkg."
 
