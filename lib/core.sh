@@ -136,6 +136,10 @@ uny_materialize_generation() {
         done
     done <"$_specs_file"
 
+    if [ ! -e "$_tmp_gen/bin/which" ] && [ -x /uny/pkg/unypkg/bin/which ]; then
+        ln -sfn /uny/pkg/unypkg/bin/which "$_tmp_gen/bin/which"
+    fi
+
     rm -f "$_excl_file" "$_specs_file"
     rm -rf "/uny/ver/${_gen_name}"
     mv -Tf "$_tmp_gen" "/uny/ver/${_gen_name}"
@@ -171,9 +175,12 @@ update_unypkg() {
     update_success="$?"
     cp -a "unypkg-${ref}"/* .
     rm -rf "unypkg-${ref}"
-    chmod +x "$unypkg_install_dir"/bin/unyp "$unypkg_install_dir"/bin/unyc
+    chmod +x "$unypkg_install_dir"/bin/unyp "$unypkg_install_dir"/bin/unyc "$unypkg_install_dir"/bin/which
     ln -sf "$unypkg_install_dir"/bin/unyp /bin/unyp
     ln -sf "$unypkg_install_dir"/bin/unyc /bin/unyc
+    if [ -d /uny/nux/bin ] && [ ! -e /uny/nux/bin/which ]; then
+        ln -sf "$unypkg_install_dir"/bin/which /uny/nux/bin/which
+    fi
     if [ "$update_success" = 0 ]; then
         echo "Successfully updated unypkg."
     else
