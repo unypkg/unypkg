@@ -56,7 +56,7 @@ jobs:
                     mkdir -p /uny/bin /uny/usr/bin /uny/lib
                     cp /bin/busybox /uny/bin/busybox
                     ln -sf /bin/busybox /uny/bin/sh
-                    printf '#!/bin/sh\nexec /bin/busybox ash "$@"\n' >/uny/bin/bash
+                    printf "%s\n" "#!/bin/sh" "exec /bin/busybox ash \"\$@\"" >/uny/bin/bash
                     chmod +x /uny/bin/bash
                     ln -sf /bin/busybox /uny/usr/bin/env
                     cp -a /lib/ld-musl-* /uny/lib/
