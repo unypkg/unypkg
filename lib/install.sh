@@ -315,18 +315,24 @@ uny_install_rootfs() {
 
     [ -t 1 ] && printf '\r\033[K%s: Installing into /uny...' "$_rf_tag"
     mkdir -p /uny /uny/ver
-    [ -d /uny/usr/bin ] && [ ! -L /uny/usr/bin ] && rmdir /uny/usr/bin 2>/dev/null || true
-    _rf_overwrite=""
-    tar --version 2>/dev/null | grep -q GNU && _rf_overwrite="--overwrite"
+    for _rf_d in /uny/usr/bin /uny/uny/build /uny/uny/pkg /uny/uny/git /uny/uny/etc /uny/uny/ver /uny/uny/nux; do
+        if [ -L "$_rf_d" ]; then
+            rm -f "$_rf_d"
+        elif [ -d "$_rf_d" ]; then
+            rmdir "$_rf_d" 2>/dev/null || true
+        fi
+    done
+    _rf_unlink=""
+    tar --version 2>/dev/null | grep -q GNU && _rf_unlink="-U"
     if [ -x /uny/pkg/unypkg/bin/unyp ]; then
         # shellcheck disable=SC2086
-        tar "$_rf_tar_flag" $_rf_overwrite -xf "/uny/cache/pkg/${_rf_asset}" --exclude='./pkg/unypkg' --exclude='pkg/unypkg' -C /uny || {
+        tar "$_rf_tar_flag" $_rf_unlink -xf "/uny/cache/pkg/${_rf_asset}" --exclude='./pkg/unypkg' --exclude='pkg/unypkg' -C /uny || {
             [ -t 1 ] && printf '\n'
             return 1
         }
     else
         # shellcheck disable=SC2086
-        tar "$_rf_tar_flag" $_rf_overwrite -xf "/uny/cache/pkg/${_rf_asset}" -C /uny || {
+        tar "$_rf_tar_flag" $_rf_unlink -xf "/uny/cache/pkg/${_rf_asset}" -C /uny || {
             [ -t 1 ] && printf '\n'
             return 1
         }
