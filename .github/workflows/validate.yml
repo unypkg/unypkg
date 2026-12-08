@@ -60,5 +60,5 @@ jobs:
                     chmod +x /uny/bin/bash
                     ln -sf /bin/busybox /uny/usr/bin/env
                     cp -a /lib/ld-musl-* /uny/lib/
-                    unyc -c "echo unyc-ash-ok" | grep -q "unyc-ash-ok"
+                    echo "echo unyc-ash-ok" | unyc | grep -q "unyc-ash-ok"
                   '
