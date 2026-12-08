@@ -46,7 +46,7 @@ install_packages() {
                 [ -z "$_dep" ] && continue
                 _dep="${_dep#unypkg/}"
                 _dep_pkg="${_dep%%/*}"
-                if [ ! -d "/uny/pkg/$_dep" ] && [ ! -d "/uny/pkg/$_dep_pkg" ]; then
+                if [ ! -d "/uny/pkg/$_dep" ] && ! uny_latest_pkg_dir "$_dep_pkg" >/dev/null 2>&1; then
                     _has_missing_dep="yes"
                     break
                 fi
@@ -64,7 +64,7 @@ install_packages() {
                     [ -z "$_dep" ] && continue
                     _dep="${_dep#unypkg/}"
                     _dep_pkg="${_dep%%/*}"
-                    if [ ! -d "/uny/pkg/$_dep" ] && [ ! -d "/uny/pkg/$_dep_pkg" ]; then
+                    if [ ! -d "/uny/pkg/$_dep" ] && ! uny_latest_pkg_dir "$_dep_pkg" >/dev/null 2>&1; then
                         _dep_rel="$(printf '%s' "$_dep" | tr '/' '-')"
                         if [ "$_tty_single" = "yes" ]; then
                             printf '\r\033[K%s: Installed, Installing dependencies... (%s)' "${pkg_release}" "$_dep_rel"
@@ -475,6 +475,7 @@ unyp_gc() {
         if ! grep -Fxq "$_pkg_key" "$_live_file"; then
             echo "Garbage collecting unreferenced package: $_pkg_key"
             rm -rf "$_pkg_dir"
+            rmdir "$(dirname "$_pkg_dir")" 2>/dev/null || true
         fi
     done
     rm -f "$_live_file" "$_queue_file"
@@ -517,6 +518,7 @@ unyp_autoremove() {
             [ "$_in_use" = "yes" ] && continue
             echo "Removing superseded package: ${_p}/${_v}"
             rm -rf "${_pdir:?}/${_v:?}"
+            rmdir "$_pdir" 2>/dev/null || true
             _removed=$((_removed + 1))
         done
     done
