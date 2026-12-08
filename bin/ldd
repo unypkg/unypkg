@@ -1,21 +1,49 @@
 #!/usr/bin/env sh
-# Wrapper around glibc ldd that resolves .../dep/... symlinks to their realpaths.
+# Wrapper around ldd that picks host ldd for host binaries, /uny glibc ldd for /uny binaries,
+# and resolves .../dep/... symlinks to their realpaths.
 
-_glibc_ldd=""
+_uny_ldd=""
 for _cand in /uny/pkg/glibc/*/bin/ldd; do
-    [ -x "$_cand" ] && _glibc_ldd="$_cand"
+    [ -x "$_cand" ] && _uny_ldd="$_cand"
 done
-if [ -z "$_glibc_ldd" ]; then
-    for _cand in /usr/bin/ldd /bin/ldd; do
-        [ -x "$_cand" ] && _glibc_ldd="$_cand" && break
-    done
-fi
-if [ -z "$_glibc_ldd" ]; then
-    echo "ldd: no underlying glibc ldd found" >&2
+
+_host_ldd=""
+for _cand in /usr/bin/ldd /bin/ldd; do
+    if [ -x "$_cand" ]; then
+        _host_ldd="$_cand"
+        break
+    fi
+done
+
+_target_file=""
+for _arg in "$@"; do
+    case "$_arg" in
+    -*) continue ;;
+    *)
+        if [ -e "$_arg" ]; then
+            _target_file="$(readlink -f "$_arg" 2>/dev/null || printf '%s' "$_arg")"
+            break
+        fi
+        ;;
+    esac
+done
+
+_ldd_bin="$_uny_ldd"
+case "$_target_file" in
+/uny/* | /pkg/* | "")
+    [ -n "$_uny_ldd" ] || _ldd_bin="$_host_ldd"
+    ;;
+*)
+    [ -n "$_host_ldd" ] && _ldd_bin="$_host_ldd"
+    ;;
+esac
+
+if [ -z "$_ldd_bin" ]; then
+    echo "ldd: no underlying ldd found" >&2
     exit 1
 fi
 
-_out="$("$_glibc_ldd" "$@")"
+_out="$("$_ldd_bin" "$@")"
 _rc=$?
 [ -n "$_out" ] && printf '%s\n' "$_out" | while IFS= read -r _line; do
     case "$_line" in
