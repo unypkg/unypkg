@@ -95,7 +95,7 @@ extract_fruit_archive() {
 
     fetch_cached_fruit "$_efa_asset" || return 1
     verify_cached_fruit "$_efa_asset" || return 1
-    [ -t 1 ] && [ -n "${_dl_prefix:-}" ] && printf '\r\033[K%s: Installing...' "$_dl_prefix"
+    [ "${UNY_QUIET:-0}" != "1" ] && [ -t 1 ] && [ -n "${_dl_prefix:-}" ] && printf '\r\033[K%s: Installing...' "$_dl_prefix"
 
     mkdir -p "$_efa_dest"
     if [ -z "$_efa_subpath" ]; then
@@ -138,10 +138,12 @@ extract_fruit_archive() {
 
 download_and_install() {
     _dl_prefix="${UNY_INDENT:-}${pkg_release}"
-    if [ -t 1 ]; then
-        printf '%s: Downloading...' "$_dl_prefix"
-    else
-        printf '%s: Downloading and installing...\n' "$_dl_prefix"
+    if [ "${UNY_QUIET:-0}" != "1" ]; then
+        if [ -t 1 ]; then
+            printf '%s: Downloading...' "$_dl_prefix"
+        else
+            printf '%s: Downloading and installing...\n' "$_dl_prefix"
+        fi
     fi
 
     if [ "${pkg_source_layout:-legacy}" = "fruits" ]; then
@@ -182,7 +184,13 @@ download_and_install() {
             fi
             printf '%s\n' "$_installed_parts" | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' ' | sed 's/ $/\n/' >"${_pkg_dest}/meta/parts"
         fi
-        [ -t 1 ] && printf '\r\033[K%s: Installed\n' "$_dl_prefix"
+        if [ "${UNY_QUIET:-0}" != "1" ] && [ -t 1 ]; then
+            if [ "${UNY_VERBOSE:-0}" = "1" ]; then
+                printf '\r\033[K%s: Installed\n' "$_dl_prefix"
+            else
+                printf '\r\033[K%s: Installed' "$_dl_prefix"
+            fi
+        fi
         return 0
     fi
 
@@ -204,7 +212,13 @@ download_and_install() {
             mv -Tf "$tmp_dir/$pkg/$pkgver" "/uny/pkg/$pkg/$pkgver"
         fi
         rm -rf "$tmp_dir"
-        [ -t 1 ] && printf '\r\033[K%s: Installed\n' "$_dl_prefix"
+        if [ "${UNY_QUIET:-0}" != "1" ] && [ -t 1 ]; then
+            if [ "${UNY_VERBOSE:-0}" = "1" ]; then
+                printf '\r\033[K%s: Installed\n' "$_dl_prefix"
+            else
+                printf '\r\033[K%s: Installed' "$_dl_prefix"
+            fi
+        fi
     else
         rm -rf "$tmp_dir"
         [ -t 1 ] && printf '\n'

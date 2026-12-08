@@ -39,25 +39,53 @@ install_packages() {
             while IFS= read -r _dep; do
                 [ -z "$_dep" ] && continue
                 _dep="${_dep#unypkg/}"
-                if [ ! -d "/uny/pkg/$_dep" ]; then
+                _dep_pkg="${_dep%%/*}"
+                if [ ! -d "/uny/pkg/$_dep" ] && [ ! -d "/uny/pkg/$_dep_pkg" ]; then
                     _has_missing_dep="yes"
                     break
                 fi
             done <"$_rdep_file"
 
             if [ "${UNY_VERBOSE:-0}" = "1" ] || [ "$_has_missing_dep" = "yes" ]; then
-                printf '%s  Installing dependencies...\n' "${UNY_INDENT:-}"
+                _tty_single="no"
+                if [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
+                    _tty_single="yes"
+                elif [ "${UNY_QUIET:-0}" != "1" ]; then
+                    printf '%s  Installing dependencies...\n' "${UNY_INDENT:-}"
+                fi
+
                 while IFS= read -r _dep; do
                     [ -z "$_dep" ] && continue
                     _dep="${_dep#unypkg/}"
-                    if [ ! -d "/uny/pkg/$_dep" ]; then
-                        UNY_INDENT="${UNY_INDENT:-}    " "$0" install "$_dep"
+                    _dep_pkg="${_dep%%/*}"
+                    if [ ! -d "/uny/pkg/$_dep" ] && [ ! -d "/uny/pkg/$_dep_pkg" ]; then
+                        _dep_rel="$(printf '%s' "$_dep" | tr '/' '-')"
+                        if [ "$_tty_single" = "yes" ]; then
+                            printf '\r\033[K%s: Installed, Installing dependencies... (%s)' "${pkg_release}" "$_dep_rel"
+                            UNY_QUIET=1 UNY_DEP_RESOLVE=1 "$0" install "$_dep" || exit 1
+                        else
+                            UNY_DEP_RESOLVE=1 UNY_INDENT="${UNY_INDENT:-}    " "$0" install "$_dep" || exit 1
+                        fi
                     elif [ "${UNY_VERBOSE:-0}" = "1" ]; then
                         _dep_rel="$(printf '%s' "$_dep" | tr '/' '-')"
                         printf '%s    %s: Already installed\n' "${UNY_INDENT:-}" "$_dep_rel"
                     fi
+
+                    _dep_link="/uny/pkg/${pkg}/${pkgver}/dep/${_dep_pkg}"
+                    if [ -L "$_dep_link" ] && [ ! -e "$_dep_link" ]; then
+                        _actual_dep_dir="$(uny_latest_pkg_dir "$_dep_pkg" 2>/dev/null || true)"
+                        [ -n "$_actual_dep_dir" ] && ln -sfn "$_actual_dep_dir" "$_dep_link"
+                    fi
                 done <"$_rdep_file"
+
+                if [ "$_tty_single" = "yes" ]; then
+                    printf '\r\033[K%s: Installed\n' "${pkg_release}"
+                fi
+            elif [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
+                printf '\n'
             fi
+        elif [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
+            printf '\n'
         fi
 
         uny_run_pkg_hook "$pkg" "$pkgver" "pre-install"

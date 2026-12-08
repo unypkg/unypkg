@@ -80,6 +80,10 @@ get_pkg_from_tree_index() {
         if [ -s /uny/cache/stored-fruits.idx ]; then
             idx_res="$(uny_lookup_index_file /uny/cache/stored-fruits.idx)" || idx_res=""
         fi
+        if [ -z "$idx_res" ] && [ "${UNY_DEP_RESOLVE:-0}" = "1" ]; then
+            pkgveropt=""
+            idx_res="$(uny_lookup_index_file "$fresh_idx")" || idx_res=""
+        fi
     fi
     [ -n "$idx_res" ] || return 1
     pkgver="$(printf '%s' "$idx_res" | cut -f1)"
