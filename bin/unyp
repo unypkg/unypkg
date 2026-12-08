@@ -24,6 +24,12 @@ install_packages() {
             ;;
         esac
         parse_pkg_options
+        case "$pkg" in
+        trunk | sapling | seedling)
+            uny_install_rootfs || exit 1
+            continue
+            ;;
+        esac
         get_pkg_release_version_and_download_url || exit 1
         download_and_install || exit 1
 

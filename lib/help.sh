@@ -25,7 +25,8 @@ Commands:
   update-unypkg, uu           Self-update unypkg from GitHub
 
 Package specs (<spec>):
-  <pkg>                       Latest runtime package (e.g. openssl, openssl/latest)
+  <pkg>                       Latest run package (e.g. openssl, openssl/latest)
+  trunk | sapling | seedling  Install latest rootfs from unypkg/root into /uny
   <pkg>/<ver>                 Specific version (e.g. openssl/3.4.0-1)
   <pkg>[/<ver>]/dev|doc|src   Include -dev, -doc, or -src split archive
   <pkg>[/<ver>]/all|complete  Include runtime + -dev + -doc

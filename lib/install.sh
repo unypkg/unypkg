@@ -275,3 +275,59 @@ uny_run_pkg_hook() {
     UNY_PKG_NAME="$_hook_pkg" UNY_PKG_VER="$_hook_ver" UNY_PKG_DIR="$_hook_dir" \
         "$_hook_interp" "$_hook_script"
 }
+
+uny_install_rootfs() {
+    _rf_kind="$pkg"
+    _rf_ver="${pkgveropt:-}"
+    _rf_repo="${UNY_ROOT_REPO:-unypkg/root}"
+
+    _rf_tags="$(uny_http_get "https://github.com/${_rf_repo}/tags" 2>/dev/null | grep -o "/${_rf_repo}/releases/tag/${_rf_kind}-[^\"]*" | sed "s|/${_rf_repo}/releases/tag/||" | sort -uV)"
+    if [ -n "$_rf_ver" ]; then
+        _rf_tag="$(printf '%s\n' "$_rf_tags" | grep "^${_rf_kind}-${_rf_ver}" | tail -n 1 | tr -d '[:space:]')"
+    else
+        _rf_tag="$(printf '%s\n' "$_rf_tags" | grep "^${_rf_kind}-[0-9]" | tail -n 1 | tr -d '[:space:]')"
+    fi
+
+    if [ -z "$_rf_tag" ]; then
+        echo "There is no rootfs release for '${_rf_kind}'${_rf_ver:+ (${_rf_ver})} in ${_rf_repo}. Aborting." >&2
+        return 1
+    fi
+
+    download_url="https://github.com/${_rf_repo}/releases/download/${_rf_tag}"
+    _rf_asset="unypkg-${_rf_tag}.tar.zst"
+    _rf_tar_flag="--zstd"
+
+    if [ -t 1 ]; then
+        printf '%s: Downloading...' "$_rf_tag"
+    else
+        printf '%s: Downloading and installing into /uny...\n' "$_rf_tag"
+    fi
+
+    if ! fetch_cached_fruit "$_rf_asset"; then
+        _rf_asset="unypkg-${_rf_tag}.tar.xz"
+        _rf_tar_flag="-J"
+        if ! fetch_cached_fruit "$_rf_asset"; then
+            [ -t 1 ] && printf '\n'
+            echo "Failed to download rootfs archive for ${_rf_tag}." >&2
+            return 1
+        fi
+    fi
+
+    [ -t 1 ] && printf '\r\033[K%s: Installing into /uny...' "$_rf_tag"
+    mkdir -p /uny /uny/ver
+    if [ -x /uny/pkg/unypkg/bin/unyp ]; then
+        tar "$_rf_tar_flag" -xf "/uny/cache/pkg/${_rf_asset}" --exclude='./pkg/unypkg' --exclude='pkg/unypkg' -C /uny || {
+            [ -t 1 ] && printf '\n'
+            return 1
+        }
+    else
+        tar "$_rf_tar_flag" -xf "/uny/cache/pkg/${_rf_asset}" -C /uny || {
+            [ -t 1 ] && printf '\n'
+            return 1
+        }
+    fi
+
+    printf '%s\n' "${_rf_tag#"${_rf_kind}-"}" >"/uny/ver/rootfs-${_rf_kind}"
+    [ -t 1 ] && printf '\r\033[K%s: Installed into /uny\n' "$_rf_tag"
+    return 0
+}
