@@ -319,7 +319,11 @@ uny_install_rootfs() {
         if [ -L "$_rf_d" ]; then
             rm -f "$_rf_d"
         elif [ -d "$_rf_d" ]; then
-            rmdir "$_rf_d" 2>/dev/null || true
+            if [ "$_rf_d" = "/uny/usr/bin" ]; then
+                rm -rf /uny/usr/bin
+            else
+                rmdir "$_rf_d" 2>/dev/null || true
+            fi
         fi
     done
     _rf_unlink=""
