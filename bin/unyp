@@ -510,7 +510,7 @@ unyp_autoremove() {
             done
             [ "$_in_use" = "yes" ] && continue
             echo "Removing superseded package: ${_p}/${_v}"
-            rm -rf "${_pdir}/${_v}"
+            rm -rf "${_pdir:?}/${_v:?}"
             _removed=$((_removed + 1))
         done
     done
