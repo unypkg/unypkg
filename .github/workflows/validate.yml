@@ -13,8 +13,8 @@ jobs:
 
             - name: Lint POSIX sh runtime
               run: |
-                  sh -n bin/unyp bin/unyc bin/which lib/*.sh inst
-                  shellcheck -S warning -s sh bin/unyp bin/unyc bin/which lib/*.sh inst
+                  sh -n bin/unyp bin/unyc bin/which bin/ldd lib/*.sh inst
+                  shellcheck -S warning -s sh bin/unyp bin/unyc bin/which bin/ldd lib/*.sh inst
 
     smoke-busybox:
         needs: validate

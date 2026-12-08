@@ -1,0 +1,35 @@
+#!/usr/bin/env sh
+# Wrapper around glibc ldd that resolves .../dep/... symlinks to their realpaths.
+
+_glibc_ldd=""
+for _cand in /uny/pkg/glibc/*/bin/ldd; do
+    [ -x "$_cand" ] && _glibc_ldd="$_cand"
+done
+if [ -z "$_glibc_ldd" ]; then
+    for _cand in /usr/bin/ldd /bin/ldd; do
+        [ -x "$_cand" ] && _glibc_ldd="$_cand" && break
+    done
+fi
+if [ -z "$_glibc_ldd" ]; then
+    echo "ldd: no underlying glibc ldd found" >&2
+    exit 1
+fi
+
+_out="$("$_glibc_ldd" "$@")"
+_rc=$?
+[ -n "$_out" ] && printf '%s\n' "$_out" | while IFS= read -r _line; do
+    case "$_line" in
+    *" => /"*"/dep/"*" ("*)
+        _prefix="${_line%% => *}"
+        _rest="${_line#* => }"
+        _path="${_rest%% (*}"
+        _addr="(${_rest#* (}"
+        _real="$(readlink -f "$_path" 2>/dev/null || printf '%s' "$_path")"
+        printf '%s => %s %s\n' "$_prefix" "$_real" "$_addr"
+        ;;
+    *)
+        printf '%s\n' "$_line"
+        ;;
+    esac
+done
+exit "$_rc"

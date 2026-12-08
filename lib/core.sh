@@ -139,6 +139,9 @@ uny_materialize_generation() {
     if [ ! -e "$_tmp_gen/bin/which" ] && [ -x /uny/pkg/unypkg/bin/which ]; then
         ln -sfn /uny/pkg/unypkg/bin/which "$_tmp_gen/bin/which"
     fi
+    if [ -x /uny/pkg/unypkg/bin/ldd ]; then
+        ln -sfn /uny/pkg/unypkg/bin/ldd "$_tmp_gen/bin/ldd"
+    fi
 
     rm -f "$_excl_file" "$_specs_file"
     rm -rf "/uny/ver/${_gen_name}"
@@ -199,11 +202,12 @@ update_unypkg() {
     ln -sfn "${ref}/lib" "${_base_dir}/lib"
     ln -sfn "${ref}/inst" "${_base_dir}/inst"
 
-    chmod +x "${_base_dir}/${ref}/bin/unyp" "${_base_dir}/${ref}/bin/unyc" "${_base_dir}/${ref}/bin/which"
+    chmod +x "${_base_dir}/${ref}/bin/unyp" "${_base_dir}/${ref}/bin/unyc" "${_base_dir}/${ref}/bin/which" "${_base_dir}/${ref}/bin/ldd"
     ln -sf "${_base_dir}/bin/unyp" /bin/unyp
     ln -sf "${_base_dir}/bin/unyc" /bin/unyc
-    if [ -d /uny/nux/bin ] && [ ! -e /uny/nux/bin/which ]; then
-        ln -sf "${_base_dir}/bin/which" /uny/nux/bin/which
+    if [ -d /uny/nux/bin ]; then
+        [ ! -e /uny/nux/bin/which ] && ln -sf "${_base_dir}/bin/which" /uny/nux/bin/which
+        ln -sf "${_base_dir}/bin/ldd" /uny/nux/bin/ldd
     fi
     echo "Successfully updated unypkg (${ref})."
 }
