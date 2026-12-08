@@ -16,6 +16,8 @@ Run as `root` (requires `wget`, `tar`, `grep`, `sed`, and `xz`):
 
 ```sh
 wget -qO- https://uny.nu/pkg | sh
+# or directly from GitHub (uny.nu/pkg redirects here):
+wget -qO- https://raw.githubusercontent.com/unypkg/unypkg/release/inst | sh
 ```
 
 To also install the full build-ready `/uny` rootfs (`trunk`), run:
