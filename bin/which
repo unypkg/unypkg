@@ -2,6 +2,10 @@
 
 rc=0
 for cmd in "$@"; do
-    command -v "$cmd" || rc=1
+    _found="$(command -v "$cmd" 2>/dev/null)" || {
+        rc=1
+        continue
+    }
+    readlink -f "$_found" 2>/dev/null || printf '%s\n' "$_found"
 done
 exit "$rc"
