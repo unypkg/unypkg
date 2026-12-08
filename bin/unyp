@@ -446,6 +446,9 @@ unyp_gc() {
     for _pkg_dir in /uny/pkg/*/*; do
         [ -d "$_pkg_dir" ] || continue
         _pkg_key="${_pkg_dir#/uny/pkg/}"
+        case "$_pkg_key" in
+        unypkg/*) continue ;;
+        esac
         if ! grep -Fxq "$_pkg_key" "$_live_file"; then
             echo "Garbage collecting unreferenced package: $_pkg_key"
             rm -rf "$_pkg_dir"
