@@ -34,7 +34,18 @@ echo "Creating directories for unypkg under /uny."
 mkdir -p /uny/pkg/unypkg /uny/etc /uny/build /uny/ver /uny/tmp /uny/dev /uny/proc /uny/sys /uny/run /uny/git
 mkdir -p /uny/uny/paths /uny/uny/root /uny/usr/bin
 
-ln -sfn /uny/etc /etc/uny
+if [ -L /etc/uny ]; then
+    rm -f /etc/uny
+    ln -s /uny/etc /etc/uny
+elif [ -d /etc/uny ]; then
+    if rmdir /etc/uny 2>/dev/null; then
+        ln -s /uny/etc /etc/uny
+    else
+        echo "Warning: /etc/uny is a non-empty directory. Move its contents to /uny/etc and symlink /etc/uny -> /uny/etc." >&2
+    fi
+elif [ ! -e /etc/uny ]; then
+    ln -s /uny/etc /etc/uny
+fi
 
 for dir in pkg git etc build ver; do
     ln -sfn "/$dir" "/uny/uny/$dir" 2>/dev/null || true
