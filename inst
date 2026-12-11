@@ -47,10 +47,10 @@ elif [ ! -e /etc/uny ]; then
     ln -s /uny/etc /etc/uny
 fi
 
-for dir in pkg git etc build ver; do
-    ln -sfn "/$dir" "/uny/uny/$dir" 2>/dev/null || true
+for dir in pkg git etc build ver nux; do
+    [ -L "/uny/uny/$dir" ] && rm -f "/uny/uny/$dir"
+    [ ! -e "/uny/uny/$dir" ] && ln -s "/$dir" "/uny/uny/$dir" 2>/dev/null || true
 done
-ln -sfn /nux /uny/uny/nux 2>/dev/null || true
 
 ref="${UNY_UNYPKG_REF:-release}"
 core_code="$(wget -q "https://raw.githubusercontent.com/unypkg/unypkg/refs/heads/${ref}/lib/core.sh" -O-)"
