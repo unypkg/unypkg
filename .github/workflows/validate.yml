@@ -29,7 +29,8 @@ jobs:
                     /bin/sh --help 2>&1 | head -n 1 || true
 
                     UNY_ALLOW_REINSTALL=yes UNY_UNYPKG_REF="${GITHUB_REF_NAME:-main}" sh ./inst
-                    cp -a bin lib inst /uny/pkg/unypkg/
+                    rm -rf /uny/pkg/unypkg/bin /uny/pkg/unypkg/lib /uny/pkg/unypkg/inst /uny/pkg/unypkg/keys
+                    cp -a bin lib inst keys /uny/pkg/unypkg/
                     chmod +x /uny/pkg/unypkg/bin/unyp /uny/pkg/unypkg/bin/unyc
                     ln -sf /uny/pkg/unypkg/bin/unyp /usr/local/bin/unyp
                     ln -sf /uny/pkg/unypkg/bin/unyc /usr/local/bin/unyc
