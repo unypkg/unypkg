@@ -25,7 +25,7 @@ jobs:
             - name: Smoke test inst, unyp, and unyc under BusyBox ash (privileged Alpine)
               run: |
                   docker run --rm --privileged -v "$PWD:/src" -w /src alpine:3.21 sh -e -c '
-                    apk add --no-cache git wget tar xz zstd ca-certificates
+                    apk add --no-cache git wget tar xz zstd ca-certificates busybox-extras
                     /bin/sh --help 2>&1 | head -n 1 || true
 
                     UNY_ALLOW_REINSTALL=yes UNY_UNYPKG_REF="${GITHUB_REF_NAME:-main}" sh ./inst
