@@ -78,7 +78,7 @@ jobs:
                     rsign generate -p /tmp/sigtest/keys/next.pub -s /tmp/sigtest/next.key --unencrypted
                     printf "P:demo\nV:1.0-1\n" >/tmp/sigtest/srv/fresh-fruits.idx
                     cp /tmp/sigtest/srv/fresh-fruits.idx /tmp/sigtest/srv/fruits.idx
-                    busybox httpd -p 18089 -h /tmp/sigtest/srv
+                    httpd -p 18089 -h /tmp/sigtest/srv
 
                     export UNY_KEYS_DIR=/tmp/sigtest/keys
                     export UNY_INDEX_BASE_URL=http://127.0.0.1:18089
