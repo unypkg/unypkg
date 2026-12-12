@@ -42,6 +42,8 @@ jobs:
                     unyp si yq
                     test -x /uny/nux/bin/yq
                     /uny/nux/bin/yq --version
+                    [ -e /etc/ld.so.conf ] || touch /etc/ld.so.conf
+                    for _gdir in /uny/pkg/glibc/*; do [ -d "$_gdir" ] && mkdir -p "$_gdir/dep"; done
                     unyp verify
                     unyp status
 
