@@ -61,7 +61,8 @@ uny_atomic_switch_gen() {
         return 1
     fi
     _nux_link="$(uny_nux_path)"
-    ln -sfn "/uny/ver/${_target_gen}" "${_nux_link}.tmp"
+    rm -f "${_nux_link}.tmp"
+    ln -s "/uny/ver/${_target_gen}" "${_nux_link}.tmp"
     mv -Tf "${_nux_link}.tmp" "${_nux_link}"
 }
 
@@ -132,15 +133,18 @@ uny_materialize_generation() {
         for _item in "$_pkg_dir/bin"/*; do
             [ -e "$_item" ] || [ -L "$_item" ] || continue
             _bname="$(basename "$_item")"
-            ln -sfn "$_item" "$_tmp_gen/bin/$_bname"
+            rm -f "$_tmp_gen/bin/$_bname"
+            ln -s "$_item" "$_tmp_gen/bin/$_bname"
         done
     done <"$_specs_file"
 
     if [ ! -e "$_tmp_gen/bin/which" ] && [ -x /uny/pkg/unypkg/bin/which ]; then
-        ln -sfn /uny/pkg/unypkg/bin/which "$_tmp_gen/bin/which"
+        rm -f "$_tmp_gen/bin/which"
+        ln -s /uny/pkg/unypkg/bin/which "$_tmp_gen/bin/which"
     fi
     if [ -x /uny/pkg/unypkg/bin/ldd ]; then
-        ln -sfn /uny/pkg/unypkg/bin/ldd "$_tmp_gen/bin/ldd"
+        rm -f "$_tmp_gen/bin/ldd"
+        ln -s /uny/pkg/unypkg/bin/ldd "$_tmp_gen/bin/ldd"
     fi
 
     rm -f "$_excl_file" "$_specs_file"
@@ -198,11 +202,18 @@ update_unypkg() {
             rm -rf "${_base_dir:?}/${_legacy:?}"
         fi
     done
-    ln -sfn "${ref}/bin" "${_base_dir}/bin"
-    ln -sfn "${ref}/lib" "${_base_dir}/lib"
-    ln -sfn "${ref}/inst" "${_base_dir}/inst"
+    rm -f "${_base_dir}/bin" "${_base_dir}/lib" "${_base_dir}/inst"
+    ln -s "${ref}/bin" "${_base_dir}/bin"
+    ln -s "${ref}/lib" "${_base_dir}/lib"
+    ln -s "${ref}/inst" "${_base_dir}/inst"
 
     chmod +x "${_base_dir}/${ref}/bin/unyp" "${_base_dir}/${ref}/bin/unyc" "${_base_dir}/${ref}/bin/which" "${_base_dir}/${ref}/bin/ldd"
+    if [ -d "${_base_dir}/${ref}/keys" ]; then
+        mkdir -p /uny/etc/unypkg/keys
+        for _pub in "${_base_dir}/${ref}/keys"/*.pub; do
+            [ -f "$_pub" ] && cp -f "$_pub" /uny/etc/unypkg/keys/
+        done
+    fi
     ln -sf "${_base_dir}/bin/unyp" /bin/unyp
     ln -sf "${_base_dir}/bin/unyc" /bin/unyc
     if [ -d /uny/nux/bin ]; then

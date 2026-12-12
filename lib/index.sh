@@ -3,18 +3,135 @@
 
 # Fruit index (harvest/fresh-fruits.idx + stored-fruits.idx) and release download helpers for unypkg.
 
+uny_find_rsign() {
+    if command -v rsign >/dev/null 2>&1; then
+        command -v rsign
+        return 0
+    fi
+    for _rs_bin in /uny/pkg/rsign2/*/bin/rsign; do
+        if [ -x "$_rs_bin" ]; then
+            printf '%s\n' "$_rs_bin"
+            return 0
+        fi
+    done
+    return 1
+}
+
+uny_verify_index_file() {
+    _v_idx="$1"
+    _v_sig="$2"
+    _v_name="$3"
+    _keys_dir="${UNY_KEYS_DIR:-/uny/etc/unypkg/keys}"
+    _pub_cur="${_keys_dir}/current.pub"
+    _pub_next="${_keys_dir}/next.pub"
+
+    if [ ! -s "$_pub_cur" ] && [ ! -s "$_pub_next" ] && [ "${UNY_REQUIRE_SIG:-0}" != "1" ]; then
+        return 0
+    fi
+
+    _rsign_bin="$(uny_find_rsign)" || {
+        echo "ERROR: rsign binary not found; cannot verify index signature." >&2
+        return 1
+    }
+
+    if [ ! -s "$_v_sig" ]; then
+        echo "ERROR: Missing signature file for ${_v_name}." >&2
+        return 1
+    fi
+
+    _sig_ok=0
+    if [ -s "$_pub_cur" ] && "$_rsign_bin" verify "$_v_idx" -p "$_pub_cur" -x "$_v_sig" -q 2>/dev/null; then
+        _sig_ok=1
+    elif [ -s "$_pub_next" ] && "$_rsign_bin" verify "$_v_idx" -p "$_pub_next" -x "$_v_sig" -q 2>/dev/null; then
+        _sig_ok=1
+    fi
+
+    if [ "$_sig_ok" -ne 1 ]; then
+        echo "ERROR: Signature verification failed for ${_v_name}." >&2
+        return 1
+    fi
+
+    _tc_info="$(awk '
+        /^trusted comment:/ {
+            ch=""; ts=""
+            for (i = 1; i <= NF; i++) {
+                if ($i ~ /^channel=/) ch = substr($i, 9)
+                else if ($i ~ /^ts=/) ts = substr($i, 4)
+            }
+            print ch "\t" ts
+            exit
+        }
+    ' "$_v_sig")"
+
+    _sig_channel="$(printf '%s' "$_tc_info" | cut -f1)"
+    _sig_ts="$(printf '%s' "$_tc_info" | cut -f2)"
+    _expected_channel="${UNY_CHANNEL:-rolling}"
+
+    if [ "$_sig_channel" != "$_expected_channel" ]; then
+        echo "ERROR: Index channel mismatch (got '${_sig_channel}', expected '${_expected_channel}')." >&2
+        return 1
+    fi
+
+    case "$_sig_ts" in
+    "" | *[!0-9]*)
+        echo "ERROR: Invalid or missing timestamp in trusted comment for ${_v_name}." >&2
+        return 1
+        ;;
+    esac
+
+    if [ "$_v_name" = "fresh-fruits.idx" ]; then
+        _ts_file="${UNY_INDEX_TS_FILE:-/uny/ver/index.ts}"
+    else
+        _ts_file="${UNY_INDEX_TS_FILE:-/uny/ver/${_v_name}.ts}"
+    fi
+
+    if [ "${UNY_ALLOW_DOWNGRADE:-0}" != "1" ] && [ -s "$_ts_file" ]; then
+        _prev_ts="$(cat "$_ts_file" 2>/dev/null || echo 0)"
+        case "$_prev_ts" in
+        "" | *[!0-9]*) _prev_ts=0 ;;
+        esac
+        if [ "$_sig_ts" -lt "$_prev_ts" ]; then
+            echo "ERROR: Index rollback rejected for ${_v_name} (ts=${_sig_ts} < ${_prev_ts}). Pass --allow-downgrade to override." >&2
+            return 1
+        fi
+    fi
+
+    mkdir -p "$(dirname "$_ts_file")"
+    printf '%s\n' "$_sig_ts" >"$_ts_file"
+    return 0
+}
+
 uny_fetch_index_file() {
     idx_name="$1"
     idx_dest="$2"
-    index_url="https://raw.githubusercontent.com/${UNY_TREE_REPO:-unypkg/tree}/${UNY_TREE_REF:-main}/harvest/${idx_name}"
-    mkdir -p /uny/cache
-    tmp_idx="${idx_dest}.tmp.$$"
-    if uny_http_get "$index_url" "$tmp_idx" 2>/dev/null && [ -s "$tmp_idx" ]; then
-        mv -f "$tmp_idx" "$idx_dest"
-        return 0
+    base_url="${UNY_INDEX_BASE_URL:-https://raw.githubusercontent.com/${UNY_TREE_REPO:-unypkg/tree}/${UNY_TREE_REF:-main}/harvest}"
+    index_url="${base_url}/${idx_name}"
+    sig_url="${index_url}.minisig"
+    mkdir -p /uny/cache /uny/tmp
+    tmp_idx="/uny/tmp/${idx_name}.tmp.$$"
+    tmp_sig="/uny/tmp/${idx_name}.minisig.tmp.$$"
+
+    if ! uny_http_get "$index_url" "$tmp_idx" 2>/dev/null || [ ! -s "$tmp_idx" ]; then
+        rm -f "$tmp_idx" "$tmp_sig"
+        return 1
     fi
-    rm -f "$tmp_idx"
-    return 1
+
+    _keys_dir="${UNY_KEYS_DIR:-/uny/etc/unypkg/keys}"
+    if [ -s "${_keys_dir}/current.pub" ] || [ -s "${_keys_dir}/next.pub" ] || [ "${UNY_REQUIRE_SIG:-0}" = "1" ]; then
+        if ! uny_http_get "$sig_url" "$tmp_sig" 2>/dev/null || [ ! -s "$tmp_sig" ]; then
+            echo "ERROR: Failed to download ${idx_name}.minisig." >&2
+            rm -f "$tmp_idx" "$tmp_sig"
+            return 1
+        fi
+        if ! uny_verify_index_file "$tmp_idx" "$tmp_sig" "$idx_name"; then
+            rm -f "$tmp_idx" "$tmp_sig"
+            return 1
+        fi
+    fi
+
+    mv -f "$tmp_idx" "$idx_dest"
+    [ -s "$tmp_sig" ] && mv -f "$tmp_sig" "${idx_dest}.minisig" || rm -f "$tmp_sig"
+    return 0
 }
 
 uny_refresh_index() {

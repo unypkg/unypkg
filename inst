@@ -82,6 +82,11 @@ export unypkg_install_dir=/uny/pkg/unypkg
 update_unypkg
 uny_configure_path
 
+if ! command -v rsign >/dev/null 2>&1 && [ ! -d /uny/pkg/rsign2 ]; then
+    echo "Installing rsign2 for index signature verification..."
+    /uny/pkg/unypkg/bin/unyp install rsign2 2>/dev/null || true
+fi
+
 tee /uny/uny/root/.profile >/dev/null <<'EOF'
 . /uny/pkg/unypkg/lib/core.sh
 case ":${PATH:-}:" in

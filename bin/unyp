@@ -97,9 +97,11 @@ install_packages() {
                         _rel_lib="${_link_rel#*/}"
                         _soname_lib="lib/$(basename "$_dep_link")"
                         if [ -e "${_actual_dep_dir}/${_rel_lib}" ]; then
-                            ln -sfn "${_actual_dep_dir}/${_rel_lib}" "$_dep_link"
+                            rm -f "$_dep_link"
+                            ln -s "${_actual_dep_dir}/${_rel_lib}" "$_dep_link"
                         elif [ -e "${_actual_dep_dir}/${_soname_lib}" ]; then
-                            ln -sfn "${_actual_dep_dir}/${_soname_lib}" "$_dep_link"
+                            rm -f "$_dep_link"
+                            ln -s "${_actual_dep_dir}/${_soname_lib}" "$_dep_link"
                         fi
                     fi
                     ;;
@@ -617,6 +619,11 @@ while [ $# -gt 0 ]; do
         export UNY_VERBOSE
         shift
         ;;
+    --allow-downgrade)
+        UNY_ALLOW_DOWNGRADE=1
+        export UNY_ALLOW_DOWNGRADE
+        shift
+        ;;
     *) break ;;
     esac
 done
@@ -672,6 +679,16 @@ l | ls | list)
     list_packages "$@"
     ;;
 u | update)
+    shift
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        --allow-downgrade)
+            UNY_ALLOW_DOWNGRADE=1
+            export UNY_ALLOW_DOWNGRADE
+            ;;
+        esac
+        shift
+    done
     uny_refresh_index && echo "Updated harvest index (/uny/cache/fruits.idx)."
     ;;
 uu | upd | upduny | update-unypkg)

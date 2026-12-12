@@ -61,4 +61,57 @@ jobs:
                     ln -sf /bin/busybox /uny/usr/bin/env
                     cp -a /lib/ld-musl-* /uny/lib/
                     echo "echo unyc-ash-ok" | unyc | grep -q "unyc-ash-ok"
+
+                    # M4.3: Signature & anti-rollback verification tests under BusyBox ash
+                    if ! command -v rsign >/dev/null 2>&1; then
+                      unyp install rsign2 2>/dev/null || {
+                        apk add --no-cache cargo
+                        cargo install rsign2 --locked --root /usr/local
+                      }
+                    fi
+                    mkdir -p /tmp/sigtest/keys /tmp/sigtest/srv
+                    rsign generate -p /tmp/sigtest/keys/current.pub -s /tmp/sigtest/cur.key -W "" 2>/dev/null || \
+                      rsign generate -p /tmp/sigtest/keys/current.pub -s /tmp/sigtest/cur.key --unencrypted || \
+                      printf "\n\n" | rsign generate -p /tmp/sigtest/keys/current.pub -s /tmp/sigtest/cur.key
+                    rsign generate -p /tmp/sigtest/keys/next.pub -s /tmp/sigtest/next.key -W "" 2>/dev/null || \
+                      rsign generate -p /tmp/sigtest/keys/next.pub -s /tmp/sigtest/next.key --unencrypted || \
+                      printf "\n\n" | rsign generate -p /tmp/sigtest/keys/next.pub -s /tmp/sigtest/next.key
+                    printf "P:demo\nV:1.0-1\n" >/tmp/sigtest/srv/fresh-fruits.idx
+                    cp /tmp/sigtest/srv/fresh-fruits.idx /tmp/sigtest/srv/fruits.idx
+                    busybox httpd -p 18089 -h /tmp/sigtest/srv
+
+                    export UNY_KEYS_DIR=/tmp/sigtest/keys
+                    export UNY_INDEX_BASE_URL=http://127.0.0.1:18089
+                    export UNY_INDEX_TS_FILE=/tmp/sigtest/index.ts
+
+                    # 1. Valid signature with current.pub
+                    rsign sign /tmp/sigtest/srv/fresh-fruits.idx -s /tmp/sigtest/cur.key -x /tmp/sigtest/srv/fresh-fruits.idx.minisig -t "channel=rolling ts=2000"
+                    unyp update
+                    grep -q "P:demo" /uny/cache/fresh-fruits.idx
+                    [ "$(cat /tmp/sigtest/index.ts)" = "2000" ]
+
+                    # 2. Tampered index rejection
+                    printf "P:evil\nV:9.9-1\n" >/tmp/sigtest/srv/fresh-fruits.idx
+                    if unyp update 2>/dev/null; then echo "ERROR: tampered index accepted" >&2; exit 1; fi
+                    grep -q "P:demo" /uny/cache/fresh-fruits.idx
+
+                    # 3. Tampered .minisig rejection
+                    printf "P:demo\nV:1.0-1\n" >/tmp/sigtest/srv/fresh-fruits.idx
+                    sed -i "s/ts=2000/ts=2001/" /tmp/sigtest/srv/fresh-fruits.idx.minisig
+                    if unyp update 2>/dev/null; then echo "ERROR: tampered minisig accepted" >&2; exit 1; fi
+
+                    # 4. Key rotation (next.pub fallback)
+                    rsign sign /tmp/sigtest/srv/fresh-fruits.idx -s /tmp/sigtest/next.key -x /tmp/sigtest/srv/fresh-fruits.idx.minisig -t "channel=rolling ts=2100"
+                    unyp update
+                    [ "$(cat /tmp/sigtest/index.ts)" = "2100" ]
+
+                    # 5. Stale timestamp rollback rejection (and --allow-downgrade override)
+                    rsign sign /tmp/sigtest/srv/fresh-fruits.idx -s /tmp/sigtest/cur.key -x /tmp/sigtest/srv/fresh-fruits.idx.minisig -t "channel=rolling ts=1500"
+                    if unyp update 2>/dev/null; then echo "ERROR: stale timestamp accepted" >&2; exit 1; fi
+                    unyp update --allow-downgrade
+                    [ "$(cat /tmp/sigtest/index.ts)" = "1500" ]
+
+                    # 6. Wrong channel rejection
+                    rsign sign /tmp/sigtest/srv/fresh-fruits.idx -s /tmp/sigtest/cur.key -x /tmp/sigtest/srv/fresh-fruits.idx.minisig -t "channel=nightly ts=3000"
+                    if unyp update 2>/dev/null; then echo "ERROR: wrong channel accepted" >&2; exit 1; fi
                   '
