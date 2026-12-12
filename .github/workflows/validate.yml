@@ -66,19 +66,16 @@ jobs:
                     echo "echo unyc-ash-ok" | unyc | grep -q "unyc-ash-ok"
 
                     # M4.3: Signature & anti-rollback verification tests under BusyBox ash
+                    export PATH="/uny/nux/bin:$PATH"
                     if ! command -v rsign >/dev/null 2>&1; then
-                      unyp install rsign2 2>/dev/null || {
+                      unyp si rsign2 2>/dev/null || {
                         apk add --no-cache cargo
                         cargo install rsign2 --locked --root /usr/local
                       }
                     fi
                     mkdir -p /tmp/sigtest/keys /tmp/sigtest/srv
-                    rsign generate -p /tmp/sigtest/keys/current.pub -s /tmp/sigtest/cur.key -W "" 2>/dev/null || \
-                      rsign generate -p /tmp/sigtest/keys/current.pub -s /tmp/sigtest/cur.key --unencrypted || \
-                      printf "\n\n" | rsign generate -p /tmp/sigtest/keys/current.pub -s /tmp/sigtest/cur.key
-                    rsign generate -p /tmp/sigtest/keys/next.pub -s /tmp/sigtest/next.key -W "" 2>/dev/null || \
-                      rsign generate -p /tmp/sigtest/keys/next.pub -s /tmp/sigtest/next.key --unencrypted || \
-                      printf "\n\n" | rsign generate -p /tmp/sigtest/keys/next.pub -s /tmp/sigtest/next.key
+                    rsign generate -p /tmp/sigtest/keys/current.pub -s /tmp/sigtest/cur.key --unencrypted
+                    rsign generate -p /tmp/sigtest/keys/next.pub -s /tmp/sigtest/next.key --unencrypted
                     printf "P:demo\nV:1.0-1\n" >/tmp/sigtest/srv/fresh-fruits.idx
                     cp /tmp/sigtest/srv/fresh-fruits.idx /tmp/sigtest/srv/fruits.idx
                     busybox httpd -p 18089 -h /tmp/sigtest/srv
