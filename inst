@@ -84,9 +84,11 @@ uny_configure_path
 
 if ! command -v rsign >/dev/null 2>&1 && [ ! -d /uny/pkg/rsign2 ]; then
     echo "Installing rsign2 for index signature verification..."
-    if UNY_KEYS_DIR=/nonexistent /uny/pkg/unypkg/bin/unyp install rsign2 2>/dev/null; then
-        rm -f /uny/cache/fresh-fruits.idx /uny/cache/fruits.idx
+    if ! UNY_KEYS_DIR=/nonexistent /uny/pkg/unypkg/bin/unyp install rsign2; then
+        echo "ERROR: Failed to install rsign2 for index signature verification." >&2
+        exit 1
     fi
+    rm -f /uny/cache/fresh-fruits.idx /uny/cache/fruits.idx
 fi
 
 tee /uny/uny/root/.profile >/dev/null <<'EOF'
