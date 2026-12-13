@@ -79,11 +79,7 @@ uny_verify_index_file() {
         ;;
     esac
 
-    if [ "$_v_name" = "fresh-fruits.idx" ]; then
-        _ts_file="${UNY_INDEX_TS_FILE:-/uny/ver/index.ts}"
-    else
-        _ts_file="${UNY_INDEX_TS_FILE:-/uny/ver/${_v_name}.ts}"
-    fi
+    _ts_file="${UNY_INDEX_TS_FILE:-/uny/ver/${_v_name}.ts}"
 
     if [ "${UNY_ALLOW_DOWNGRADE:-0}" != "1" ] && [ -s "$_ts_file" ]; then
         _prev_ts="$(cat "$_ts_file" 2>/dev/null || echo 0)"

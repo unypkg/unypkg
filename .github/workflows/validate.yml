@@ -82,13 +82,13 @@ jobs:
 
                     export UNY_KEYS_DIR=/tmp/sigtest/keys
                     export UNY_INDEX_BASE_URL=http://127.0.0.1:18089
-                    export UNY_INDEX_TS_FILE=/tmp/sigtest/index.ts
+                    rm -f /uny/ver/fresh-fruits.idx.ts
 
                     # 1. Valid signature with current.pub
                     rsign sign /tmp/sigtest/srv/fresh-fruits.idx -s /tmp/sigtest/cur.key -x /tmp/sigtest/srv/fresh-fruits.idx.minisig -t "channel=rolling ts=2000"
                     unyp update
                     grep -q "P:demo" /uny/cache/fresh-fruits.idx
-                    [ "$(cat /tmp/sigtest/index.ts)" = "2000" ]
+                    [ "$(cat /uny/ver/fresh-fruits.idx.ts)" = "2000" ]
 
                     # 2. Tampered index rejection
                     printf "P:evil\nV:9.9-1\n" >/tmp/sigtest/srv/fresh-fruits.idx
@@ -103,13 +103,13 @@ jobs:
                     # 4. Key rotation (next.pub fallback)
                     rsign sign /tmp/sigtest/srv/fresh-fruits.idx -s /tmp/sigtest/next.key -x /tmp/sigtest/srv/fresh-fruits.idx.minisig -t "channel=rolling ts=2100"
                     unyp update
-                    [ "$(cat /tmp/sigtest/index.ts)" = "2100" ]
+                    [ "$(cat /uny/ver/fresh-fruits.idx.ts)" = "2100" ]
 
                     # 5. Stale timestamp rollback rejection (and --allow-downgrade override)
                     rsign sign /tmp/sigtest/srv/fresh-fruits.idx -s /tmp/sigtest/cur.key -x /tmp/sigtest/srv/fresh-fruits.idx.minisig -t "channel=rolling ts=1500"
                     if unyp update 2>/dev/null; then echo "ERROR: stale timestamp accepted" >&2; exit 1; fi
                     unyp update --allow-downgrade
-                    [ "$(cat /tmp/sigtest/index.ts)" = "1500" ]
+                    [ "$(cat /uny/ver/fresh-fruits.idx.ts)" = "1500" ]
 
                     # 6. Wrong channel rejection
                     rsign sign /tmp/sigtest/srv/fresh-fruits.idx -s /tmp/sigtest/cur.key -x /tmp/sigtest/srv/fresh-fruits.idx.minisig -t "channel=nightly ts=3000"
