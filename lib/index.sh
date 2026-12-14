@@ -158,6 +158,157 @@ uny_ensure_index() {
     fi
 }
 
+uny_split_is_installed() {
+    _si_pkg="$1"
+    _si_ver="$2"
+    _si_split="${3:-run}"
+    _si_dir="/uny/pkg/${_si_pkg}/${_si_ver}"
+    [ -d "$_si_dir" ] || return 1
+    if [ -s "${_si_dir}/meta/splits" ]; then
+        grep -Fxq "$_si_split" "${_si_dir}/meta/splits"
+        return $?
+    fi
+    if [ -s "${_si_dir}/meta/parts" ]; then
+        tr ' ' '\n' <"${_si_dir}/meta/parts" | grep -Fxq "$_si_split"
+        return $?
+    fi
+    [ "$_si_split" = "run" ]
+}
+
+uny_record_installed_split() {
+    _ri_pkg="$1"
+    _ri_ver="$2"
+    _ri_split="${3:-run}"
+    _ri_dir="/uny/pkg/${_ri_pkg}/${_ri_ver}/meta"
+    mkdir -p "$_ri_dir"
+    if [ ! -f "${_ri_dir}/splits" ] || ! grep -Fxq "$_ri_split" "${_ri_dir}/splits"; then
+        printf '%s\n' "$_ri_split" >>"${_ri_dir}/splits"
+    fi
+    # Keep meta/parts in sync for backward compatibility
+    _ri_parts="$_ri_split"
+    if [ -f "${_ri_dir}/parts" ]; then
+        _ri_parts="$(cat "${_ri_dir}/parts") ${_ri_split}"
+    fi
+    printf '%s\n' "$_ri_parts" | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' ' | sed 's/ $/\n/' >"${_ri_dir}/parts"
+}
+
+# Offline transitive closure resolver over a verified harvest index.
+# Usage: uny_resolve_split_closure <idx_file> <pkg/ver:split> [...]
+# Outputs tab-separated lines in dependency-first order: <pkg>\t<ver>\t<split>\t<url>
+uny_resolve_split_closure() {
+    _rsc_idx="$1"
+    shift
+    [ -s "$_rsc_idx" ] || return 1
+    [ $# -gt 0 ] || return 0
+    _rsc_roots="$*"
+    awk -v roots="$_rsc_roots" '
+        BEGIN { RS=""; FS="\n" }
+        {
+            p=""; v=""; u=""; a=""; d=""; r=""
+            for (i = 1; i <= NF; i++) {
+                line = $i
+                if (substr(line, 1, 2) == "P:") p = substr(line, 3)
+                else if (substr(line, 1, 2) == "V:") v = substr(line, 3)
+                else if (substr(line, 1, 2) == "U:") u = substr(line, 3)
+                else if (substr(line, 1, 2) == "A:") a = substr(line, 3)
+                else if (substr(line, 1, 2) == "D:") d = substr(line, 3)
+                else if (substr(line, 1, 2) == "R:") r = substr(line, 3)
+            }
+            if (p == "" || v == "") next
+            pv = p "/" v
+            known[pv] = 1
+            url[pv] = u
+            avail[pv] = a
+            latest[p] = v
+            if (r != "") {
+                nr = split(r, rarr, " ")
+                for (j = 1; j <= nr; j++) {
+                    eq = index(rarr[j], "=")
+                    if (eq > 0) {
+                        sp = substr(rarr[j], 1, eq - 1)
+                        val = substr(rarr[j], eq + 1)
+                        if (val != "" && val != "-") {
+                            rdep[pv ":" sp] = val
+                        } else {
+                            rdep[pv ":" sp] = ""
+                        }
+                        has_rdep[pv ":" sp] = 1
+                    }
+                }
+            }
+            if (d != "") {
+                nd = split(d, darr, " ")
+                dlist = ""
+                for (j = 1; j <= nd; j++) {
+                    dep = darr[j]
+                    sub(/^unypkg\//, "", dep)
+                    if (dep == "") continue
+                    if (index(dep, ":") == 0) dep = dep ":run"
+                    dlist = (dlist == "" ? dep : dlist "," dep)
+                }
+                legacy_d[pv] = dlist
+            }
+        }
+        function emit(node,   c, dstr, m, arr, i, dep, dpv, dsp, dp, dv, sl, orig) {
+            if (visiting[node] || visited[node]) return
+            orig = node
+            c = index(node, ":")
+            if (c == 0) {
+                dpv = node; dsp = "run"
+                node = dpv ":" dsp
+            } else {
+                dpv = substr(node, 1, c - 1)
+                dsp = substr(node, c + 1)
+            }
+            if (!(dpv in known)) {
+                # Fall back to latest known version of package if version missing
+                sl = index(dpv, "/")
+                if (sl > 0) {
+                    dp = substr(dpv, 1, sl - 1)
+                    if (dp in latest) {
+                        dpv = dp "/" latest[dp]
+                        node = dpv ":" dsp
+                    }
+                }
+            }
+            if (visiting[node] || visited[node]) return
+            visiting[orig] = 1
+            visiting[node] = 1
+            if (node in has_rdep) {
+                dstr = rdep[node]
+            } else if (dsp == "run" && (dpv in legacy_d)) {
+                dstr = legacy_d[dpv]
+            } else {
+                dstr = ""
+            }
+            if (dstr != "") {
+                m = split(dstr, arr, ",")
+                for (i = 1; i <= m; i++) {
+                    dep = arr[i]
+                    if (dep == "" || dep == "-") continue
+                    sub(/^unypkg\//, "", dep)
+                    if (index(dep, ":") == 0) dep = dep ":run"
+                    emit(dep)
+                }
+            }
+            visiting[node] = 0
+            if (!visited[node] && (dpv in known)) {
+                visited[node] = 1
+                sl = index(dpv, "/")
+                dp = substr(dpv, 1, sl - 1)
+                dv = substr(dpv, sl + 1)
+                print dp "\t" dv "\t" dsp "\t" url[dpv]
+            }
+        }
+        END {
+            nr = split(roots, root_arr, " ")
+            for (k = 1; k <= nr; k++) {
+                if (root_arr[k] != "") emit(root_arr[k])
+            }
+        }
+    ' "$_rsc_idx"
+}
+
 uny_lookup_index_file() {
     lookup_file="$1"
     [ -s "$lookup_file" ] || return 1
@@ -393,9 +544,11 @@ uny_info_index() {
             else if (k == "U") print "URL:          " v
             else if (k == "A") print "Parts:        " v
             else if (k == "D") print "Runtime Deps: " v
+            else if (k == "R") print "Split Deps:   " v
             else if (k == "B") print "Build Deps:   " v
             else if (k == "T") print "Toolchain:    " v
             else if (k == "C") print "Commit:       " v
+            else if (k == "Z") print "Sizes:        " v
         }
     '
     if [ -d "/uny/pkg/$pkg" ]; then

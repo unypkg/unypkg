@@ -31,13 +31,56 @@ install_packages() {
             ;;
         esac
         get_pkg_release_version_and_download_url || exit 1
-        download_and_install || exit 1
+
+        _idx_for_plan="$(uny_active_index_file 2>/dev/null || true)"
+        _used_split_plan="no"
+        if [ "${pkg_source_layout:-legacy}" = "fruits" ] && [ -z "${pkg_subpath:-}" ] && [ "${want_deps:-yes}" = "yes" ] && [ -n "$_idx_for_plan" ] && [ -s "$_idx_for_plan" ]; then
+            _plan_file="/tmp/.uny_plan_$$"
+            if uny_resolve_split_closure "$_idx_for_plan" "${pkg}/${pkgver}:${want_split:-run}" >"$_plan_file" 2>/dev/null && [ -s "$_plan_file" ]; then
+                _used_split_plan="yes"
+                while IFS='	' read -r _p_pkg _p_ver _p_split _p_url; do
+                    [ -n "$_p_pkg" ] || continue
+                    extract_split_fruit "$_p_pkg" "$_p_ver" "$_p_split" "$_p_url" || {
+                        rm -f "$_plan_file"
+                        exit 1
+                    }
+                done <"$_plan_file"
+                rm -f "$_plan_file"
+
+                if [ "${want_dev:-no}" = "yes" ] && fetch_cached_fruit "${pkg}-dev-${pkgver}.tar.zst"; then
+                    extract_split_fruit "$pkg" "$pkgver" "dev" "$download_url" || exit 1
+                fi
+                if [ "${want_doc:-no}" = "yes" ] && fetch_cached_fruit "${pkg}-doc-${pkgver}.tar.zst"; then
+                    extract_split_fruit "$pkg" "$pkgver" "doc" "$download_url" || exit 1
+                fi
+                if [ "${want_src:-no}" = "yes" ] && fetch_cached_fruit "${pkg}-src-${pkgver}.tar.zst"; then
+                    extract_split_fruit "$pkg" "$pkgver" "src" "$download_url" || exit 1
+                fi
+            else
+                rm -f "$_plan_file"
+            fi
+        fi
+
+        if [ "$_used_split_plan" = "no" ]; then
+            if [ "${pkg_source_layout:-legacy}" = "fruits" ] && [ "${want_split:-run}" != "run" ]; then
+                extract_split_fruit "$pkg" "$pkgver" "$want_split" "$download_url" "${pkg_subpath:-}" || exit 1
+            else
+                download_and_install || exit 1
+                if [ "${pkg_source_layout:-legacy}" = "fruits" ] && [ -z "${pkg_subpath:-}" ]; then
+                    uny_record_installed_split "$pkg" "$pkgver" "run"
+                fi
+            fi
+        fi
 
         _rdep_file=""
-        if [ -s "/uny/pkg/${pkg}/${pkgver}/meta/rdep" ]; then
-            _rdep_file="/uny/pkg/${pkg}/${pkgver}/meta/rdep"
-        elif [ -s "/uny/pkg/${pkg}/${pkgver}/.uny/rdep" ]; then
-            _rdep_file="/uny/pkg/${pkg}/${pkgver}/.uny/rdep"
+        if [ "$_used_split_plan" = "no" ]; then
+            if [ -s "/uny/pkg/${pkg}/${pkgver}/meta/rdep.${want_split:-run}" ]; then
+                _rdep_file="/uny/pkg/${pkg}/${pkgver}/meta/rdep.${want_split:-run}"
+            elif [ -s "/uny/pkg/${pkg}/${pkgver}/meta/rdep" ]; then
+                _rdep_file="/uny/pkg/${pkg}/${pkgver}/meta/rdep"
+            elif [ -s "/uny/pkg/${pkg}/${pkgver}/.uny/rdep" ]; then
+                _rdep_file="/uny/pkg/${pkg}/${pkgver}/.uny/rdep"
+            fi
         fi
 
         if [ -n "$_rdep_file" ] && [ "${want_deps:-yes}" = "yes" ]; then
@@ -45,8 +88,9 @@ install_packages() {
             while IFS= read -r _dep; do
                 [ -z "$_dep" ] && continue
                 _dep="${_dep#unypkg/}"
-                _dep_pkg="${_dep%%/*}"
-                if [ ! -d "/uny/pkg/$_dep" ] && ! uny_latest_pkg_dir "$_dep_pkg" >/dev/null 2>&1; then
+                _dep_base="${_dep%:*}"
+                _dep_pkg="${_dep_base%%/*}"
+                if [ ! -d "/uny/pkg/$_dep_base" ] && ! uny_latest_pkg_dir "$_dep_pkg" >/dev/null 2>&1; then
                     _has_missing_dep="yes"
                     break
                 fi
@@ -63,8 +107,9 @@ install_packages() {
                 while IFS= read -r _dep; do
                     [ -z "$_dep" ] && continue
                     _dep="${_dep#unypkg/}"
-                    _dep_pkg="${_dep%%/*}"
-                    if [ ! -d "/uny/pkg/$_dep" ] && ! uny_latest_pkg_dir "$_dep_pkg" >/dev/null 2>&1; then
+                    _dep_base="${_dep%:*}"
+                    _dep_pkg="${_dep_base%%/*}"
+                    if [ ! -d "/uny/pkg/$_dep_base" ] && ! uny_latest_pkg_dir "$_dep_pkg" >/dev/null 2>&1; then
                         _dep_rel="$(printf '%s' "$_dep" | tr '/' '-')"
                         if [ "$_tty_single" = "yes" ]; then
                             printf '\r\033[K%s: Installed, Installing dependencies... (%s)' "${pkg_release}" "$_dep_rel"
@@ -307,10 +352,10 @@ unyp_remove() {
 
         if [ -n "$_v" ]; then
             _target="/uny/pkg/${_p}/${_v}"
-            _match_pat="${_p}/${_v}"
+            _match_pat="${_p}/${_v}(:|$)"
         else
             _target="/uny/pkg/${_p}"
-            _match_pat="${_p}/"
+            _match_pat="${_p}/[^[:space:]:]+(:|$)"
         fi
 
         if [ ! -e "$_target" ]; then
@@ -319,7 +364,7 @@ unyp_remove() {
         fi
 
         _rdep_hits=""
-        for _rfile in /uny/pkg/*/*/meta/rdep /uny/pkg/*/*/.uny/rdep; do
+        for _rfile in /uny/pkg/*/*/meta/rdep.* /uny/pkg/*/*/meta/rdep /uny/pkg/*/*/.uny/rdep; do
             [ -s "$_rfile" ] || continue
             _owner="${_rfile#/uny/pkg/}"
             _owner_pkg="${_owner%%/*}"
@@ -421,8 +466,10 @@ unyp_gc() {
     rm -f "$_gens_file"
 
     _live_file="/tmp/.uny_live_$$"
+    _live_splits="/tmp/.uny_live_splits_$$"
     _queue_file="/tmp/.uny_queue_$$"
     : >"$_live_file"
+    : >"$_live_splits"
     : >"$_queue_file"
 
     _links_file="/tmp/.uny_links_$$"
@@ -433,9 +480,13 @@ unyp_gc() {
         case "$_target" in
         /uny/pkg/*)
             _pkg_key="$(printf '%s\n' "${_target#/uny/pkg/}" | cut -d/ -f1,2)"
+            _split_key="${_pkg_key}:run"
+            if ! grep -Fxq "$_split_key" "$_live_splits"; then
+                echo "$_split_key" >>"$_live_splits"
+                echo "$_split_key" >>"$_queue_file"
+            fi
             if ! grep -Fxq "$_pkg_key" "$_live_file"; then
                 echo "$_pkg_key" >>"$_live_file"
-                echo "$_pkg_key" >>"$_queue_file"
             fi
             ;;
         esac
@@ -445,41 +496,78 @@ unyp_gc() {
     while [ -s "$_queue_file" ]; do
         _next_queue="/tmp/.uny_next_queue_$$"
         : >"$_next_queue"
-        while IFS= read -r _pkg_key; do
-            [ -n "$_pkg_key" ] || continue
-            if [ -d "/uny/pkg/$_pkg_key/dep" ]; then
-                for _dep_link in "/uny/pkg/$_pkg_key/dep"/*; do
-                    [ -L "$_dep_link" ] || continue
-                    _target="$(readlink -f "$_dep_link" 2>/dev/null || true)"
-                    case "$_target" in
-                    /uny/pkg/*)
-                        _dep_key="$(printf '%s\n' "${_target#/uny/pkg/}" | cut -d/ -f1,2)"
-                        if ! grep -Fxq "$_dep_key" "$_live_file"; then
-                            echo "$_dep_key" >>"$_live_file"
-                            echo "$_dep_key" >>"$_next_queue"
-                        fi
-                        ;;
-                    esac
-                done
-            fi
-            for _rfile in "/uny/pkg/$_pkg_key/meta/rdep" "/uny/pkg/$_pkg_key/.uny/rdep"; do
-                [ -s "$_rfile" ] || continue
+        while IFS= read -r _split_key; do
+            [ -n "$_split_key" ] || continue
+            _pkg_key="${_split_key%:*}"
+            _cur_split="${_split_key##*:}"
+            _srdep="/uny/pkg/${_pkg_key}/meta/rdep.${_cur_split}"
+            if [ -f "$_srdep" ]; then
                 while IFS= read -r _rdep; do
                     [ -n "$_rdep" ] || continue
-                    _dep_key="${_rdep#unypkg/}"
-                    if [ -d "/uny/pkg/$_dep_key" ] && ! grep -Fxq "$_dep_key" "$_live_file"; then
-                        echo "$_dep_key" >>"$_live_file"
-                        echo "$_dep_key" >>"$_next_queue"
+                    _rdep="${_rdep#unypkg/}"
+                    _dep_key="${_rdep%:*}"
+                    case "$_rdep" in
+                    *:*) _dep_sp="${_rdep##*:}" ;;
+                    *) _dep_sp="run" ;;
+                    esac
+                    _dep_split_key="${_dep_key}:${_dep_sp}"
+                    if [ -d "/uny/pkg/$_dep_key" ]; then
+                        if ! grep -Fxq "$_dep_split_key" "$_live_splits"; then
+                            echo "$_dep_split_key" >>"$_live_splits"
+                            echo "$_dep_split_key" >>"$_next_queue"
+                        fi
+                        if ! grep -Fxq "$_dep_key" "$_live_file"; then
+                            echo "$_dep_key" >>"$_live_file"
+                        fi
                     fi
-                done <"$_rfile"
-            done
+                done <"$_srdep"
+            else
+                # Legacy fallback for packages without meta/rdep.<split>
+                if [ -d "/uny/pkg/$_pkg_key/dep" ]; then
+                    for _dep_link in "/uny/pkg/$_pkg_key/dep"/*; do
+                        [ -L "$_dep_link" ] || continue
+                        _target="$(readlink -f "$_dep_link" 2>/dev/null || true)"
+                        case "$_target" in
+                        /uny/pkg/*)
+                            _dep_key="$(printf '%s\n' "${_target#/uny/pkg/}" | cut -d/ -f1,2)"
+                            _dep_split_key="${_dep_key}:run"
+                            if ! grep -Fxq "$_dep_split_key" "$_live_splits"; then
+                                echo "$_dep_split_key" >>"$_live_splits"
+                                echo "$_dep_split_key" >>"$_next_queue"
+                            fi
+                            if ! grep -Fxq "$_dep_key" "$_live_file"; then
+                                echo "$_dep_key" >>"$_live_file"
+                            fi
+                            ;;
+                        esac
+                    done
+                fi
+                for _rfile in "/uny/pkg/$_pkg_key/meta/rdep" "/uny/pkg/$_pkg_key/.uny/rdep"; do
+                    [ -s "$_rfile" ] || continue
+                    while IFS= read -r _rdep; do
+                        [ -n "$_rdep" ] || continue
+                        _dep_key="${_rdep#unypkg/}"
+                        _dep_key="${_dep_key%:*}"
+                        _dep_split_key="${_dep_key}:run"
+                        if [ -d "/uny/pkg/$_dep_key" ]; then
+                            if ! grep -Fxq "$_dep_split_key" "$_live_splits"; then
+                                echo "$_dep_split_key" >>"$_live_splits"
+                                echo "$_dep_split_key" >>"$_next_queue"
+                            fi
+                            if ! grep -Fxq "$_dep_key" "$_live_file"; then
+                                echo "$_dep_key" >>"$_live_file"
+                            fi
+                        fi
+                    done <"$_rfile"
+                done
+            fi
         done <"$_queue_file"
         mv -f "$_next_queue" "$_queue_file"
     done
 
     if [ ! -s "$_live_file" ]; then
         echo "No live generation symlinks found under /uny/ver; skipping /uny/pkg garbage collection (use 'unyp autoremove' to prune superseded versions)." >&2
-        rm -f "$_live_file" "$_queue_file"
+        rm -f "$_live_file" "$_live_splits" "$_queue_file"
         return 0
     fi
 
@@ -495,7 +583,7 @@ unyp_gc() {
             rmdir "$(dirname "$_pkg_dir")" 2>/dev/null || true
         fi
     done
-    rm -f "$_live_file" "$_queue_file"
+    rm -f "$_live_file" "$_live_splits" "$_queue_file"
 }
 
 unyp_autoremove() {
@@ -525,9 +613,9 @@ unyp_autoremove() {
         for _v in $_vers; do
             printf '%s\n' "$_keep_list" | grep -Fxq "$_v" && continue
             _in_use="no"
-            for _rfile in /uny/pkg/*/*/meta/rdep /uny/pkg/*/*/.uny/rdep; do
+            for _rfile in /uny/pkg/*/*/meta/rdep.* /uny/pkg/*/*/meta/rdep /uny/pkg/*/*/.uny/rdep; do
                 [ -s "$_rfile" ] || continue
-                if grep -qE "^(unypkg/)?${_p}/${_v}\$" "$_rfile" 2>/dev/null; then
+                if grep -qE "^(unypkg/)?${_p}/${_v}(:|$)" "$_rfile" 2>/dev/null; then
                     _in_use="yes"
                     break
                 fi
@@ -581,8 +669,35 @@ unyp_verify() {
     done <"$_elfs_file"
     rm -f "$_elfs_file"
 
-    echo "Verification summary: broken_symlinks=$_broken missing_libs=$_failures bad_rpaths=$_bad_rpaths"
-    [ "$_broken" -eq 0 ] && [ "$_failures" -eq 0 ] && [ "$_bad_rpaths" -eq 0 ]
+    _missing_splits=0
+    for _splits_file in /uny/pkg/*/*/meta/splits; do
+        [ -s "$_splits_file" ] || continue
+        _owner_dir="${_splits_file%/meta/splits}"
+        _owner_key="${_owner_dir#/uny/pkg/}"
+        while IFS= read -r _sp; do
+            [ -n "$_sp" ] || continue
+            _srdep="${_owner_dir}/meta/rdep.${_sp}"
+            [ -s "$_srdep" ] || continue
+            while IFS= read -r _rline; do
+                [ -n "$_rline" ] || continue
+                _rline="${_rline#unypkg/}"
+                _dep_pv="${_rline%:*}"
+                case "$_rline" in
+                *:*) _dep_sp="${_rline##*:}" ;;
+                *) _dep_sp="run" ;;
+                esac
+                _dep_p="${_dep_pv%%/*}"
+                _dep_v="${_dep_pv#*/}"
+                if ! uny_split_is_installed "$_dep_p" "$_dep_v" "$_dep_sp"; then
+                    echo "MISSING SPLIT DEP for ${_owner_key}:${_sp} -> ${_dep_pv}:${_dep_sp}"
+                    _missing_splits=$((_missing_splits + 1))
+                fi
+            done <"$_srdep"
+        done <"$_splits_file"
+    done
+
+    echo "Verification summary: broken_symlinks=$_broken missing_libs=$_failures bad_rpaths=$_bad_rpaths missing_splits=$_missing_splits"
+    [ "$_broken" -eq 0 ] && [ "$_failures" -eq 0 ] && [ "$_bad_rpaths" -eq 0 ] && [ "$_missing_splits" -eq 0 ]
 }
 
 list_packages() {

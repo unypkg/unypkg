@@ -4,28 +4,51 @@
 # Package spec parsing, split/subpath extraction, and installation helpers.
 
 # Parses pkgopt into:
-#   pkg, pkgveropt, want_dev, want_doc, want_src, want_deps, pkg_subpath
+#   pkg, pkgveropt, want_split, want_dev, want_doc, want_src, want_deps, pkg_subpath
 # Supported forms:
 #   openssl | openssl/latest | openssl/3.4.0-1
+#   gcc:lib-gcc | gcc/16.2.0-1:lib-gcc | gcc/16.2.0-1:run
+#   gcc/16.2.0-1:lib-gcc/lib/libgcc_s.so* | gcc:lib-gcc/lib/libgcc_s.so.1
 #   openssl/dev | openssl/latest/dev | openssl/doc | openssl/all | openssl/complete | openssl/src
 #   openssl/bin/openssl | openssl/latest/bin/openssl | openssl/3.4.0-1/bin/openssl
 #   openssl/nd | openssl/nodep | openssl/dev/nd
 parse_pkg_options() {
     pkg=""
     pkgveropt=""
+    want_split="run"
     want_dev="${UNY_INSTALL_DEV:-no}"
     want_doc="${UNY_INSTALL_DOC:-no}"
     want_src="no"
     want_deps="yes"
     pkg_subpath=""
+    _colon_subpath=""
 
-    case "$pkgopt" in
+    _raw_opt="$pkgopt"
+    case "$_raw_opt" in
+    *:*)
+        _after_colon="${_raw_opt#*:}"
+        _raw_opt="${_raw_opt%%:*}"
+        case "$_after_colon" in
+        */*)
+            want_split="${_after_colon%%/*}"
+            _colon_subpath="${_after_colon#*/}"
+            ;;
+        *)
+            want_split="$_after_colon"
+            _colon_subpath=""
+            ;;
+        esac
+        ;;
+    esac
+
+    case "$_raw_opt" in
     */*)
-        pkg="${pkgopt%%/*}"
-        _rest="${pkgopt#*/}"
+        pkg="${_raw_opt%%/*}"
+        _rest="${_raw_opt#*/}"
         ;;
     *)
-        pkg="$pkgopt"
+        pkg="$_raw_opt"
+        [ -n "$_colon_subpath" ] && pkg_subpath="$_colon_subpath"
         return 0
         ;;
     esac
@@ -72,6 +95,8 @@ parse_pkg_options() {
         *) _rest="" ;;
         esac
     done
+    [ -n "$_colon_subpath" ] && pkg_subpath="$_colon_subpath"
+    return 0
 }
 
 verify_cached_fruit() {
@@ -110,16 +135,33 @@ extract_fruit_archive() {
         return 1
     }
     awk -v subp="$_efa_subpath" '
+        BEGIN {
+            has_glob = (index(subp, "*") > 0 || index(subp, "?") > 0)
+            if (has_glob) {
+                re = ""
+                for (i = 1; i <= length(subp); i++) {
+                    c = substr(subp, i, 1)
+                    if (c == "*") re = re ".*"
+                    else if (c == "?") re = re "."
+                    else if (index(".+^$()[]{}|\\", c) > 0) re = re "\\" c
+                    else re = re c
+                }
+                glob_re = "^" re "$"
+            }
+        }
         {
-            p = $0
+            raw = $0
+            if (substr(raw, length(raw), 1) == "/") next
+            p = raw
             sub(/^\.\//, "", p)
-            sub(/\/$/, "", p)
-            if (p == subp || index(p, subp "/") == 1 ||
-                p == "dep" || index(p, "dep/") == 1 ||
-                p == "meta" || index(p, "meta/") == 1 ||
+            if (p == "dep" || index(p, "dep/") == 1 || p == "meta" || index(p, "meta/") == 1) {
+                print raw
+            } else if (has_glob && p ~ glob_re) {
+                print raw
+            } else if (!has_glob && (p == subp || index(p, subp "/") == 1 ||
                 ((index(subp, "bin/") == 1 || subp == "bin" || index(subp, "sbin/") == 1 || subp == "sbin") &&
-                 (p == "lib" || index(p, "lib/") == 1))) {
-                print $0
+                 (p == "lib" || index(p, "lib/") == 1)))) {
+                print raw
             }
         }
     ' "$_list_tmp" >"$_want_tmp"
@@ -134,6 +176,56 @@ extract_fruit_archive() {
     _rc=$?
     rm -f "$_want_tmp"
     return $_rc
+}
+
+extract_split_fruit() {
+    _esf_pkg="$1"
+    _esf_ver="$2"
+    _esf_split="${3:-run}"
+    _esf_url="$4"
+    _esf_subpath="${5:-}"
+
+    if [ -z "$_esf_subpath" ] && uny_split_is_installed "$_esf_pkg" "$_esf_ver" "$_esf_split"; then
+        if [ "${UNY_VERBOSE:-0}" = "1" ]; then
+            printf '%s%s/%s:%s: Already installed\n' "${UNY_INDENT:-}" "$_esf_pkg" "$_esf_ver" "$_esf_split"
+        fi
+        return 0
+    fi
+
+    _saved_pkg="$pkg"
+    _saved_ver="$pkgver"
+    _saved_url="$download_url"
+    pkg="$_esf_pkg"
+    pkgver="$_esf_ver"
+    download_url="$_esf_url"
+
+    if [ "$_esf_split" = "run" ]; then
+        _esf_asset="${_esf_pkg}-${_esf_ver}.tar.zst"
+        _esf_dest="/uny/pkg/${_esf_pkg}/${_esf_ver}"
+    elif [ "$_esf_split" = "src" ]; then
+        _esf_asset="${_esf_pkg}-src-${_esf_ver}.tar.zst"
+        _esf_dest="/uny/pkg/${_esf_pkg}/${_esf_ver}/src"
+    else
+        _esf_asset="${_esf_pkg}-${_esf_split}-${_esf_ver}.tar.zst"
+        _esf_dest="/uny/pkg/${_esf_pkg}/${_esf_ver}"
+    fi
+
+    _dl_prefix="${UNY_INDENT:-}${_esf_pkg}-${_esf_ver}:${_esf_split}"
+    if ! extract_fruit_archive "$_esf_asset" "$_esf_dest" "$_esf_subpath"; then
+        pkg="$_saved_pkg"
+        pkgver="$_saved_ver"
+        download_url="$_saved_url"
+        return 1
+    fi
+
+    if [ -z "$_esf_subpath" ]; then
+        uny_record_installed_split "$_esf_pkg" "$_esf_ver" "$_esf_split"
+    fi
+
+    pkg="$_saved_pkg"
+    pkgver="$_saved_ver"
+    download_url="$_saved_url"
+    return 0
 }
 
 download_and_install() {

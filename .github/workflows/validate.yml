@@ -114,4 +114,105 @@ jobs:
                     # 6. Wrong channel rejection
                     rsign sign /tmp/sigtest/srv/fresh-fruits.idx -s /tmp/sigtest/cur.key -x /tmp/sigtest/srv/fresh-fruits.idx.minisig -t "channel=nightly ts=3000"
                     if unyp update 2>/dev/null; then echo "ERROR: wrong channel accepted" >&2; exit 1; fi
+
+                    # M4.5.4: Split-aware offline resolution, overlay, and gc tests under BusyBox ash
+                    rm -rf /tmp/splittest /uny/pkg/gcc /uny/pkg/c-app /uny/pkg/cpp-app /uny/cache/pkg/* /uny/ver/fresh-fruits.idx.ts
+                    mkdir -p /tmp/splittest/srv/dl /tmp/splittest/stage
+                    mkfruit() {
+                      _mf_dir="/tmp/splittest/stage/$1"
+                      _mf_tar="$2"
+                      mkdir -p "$_mf_dir/meta"
+                      shift 2
+                      for _spec in "$@"; do
+                        _sf="${_spec%%=*}"
+                        _sc="${_spec#*=}"
+                        mkdir -p "$(dirname "$_mf_dir/$_sf")"
+                        printf "%s\n" "$_sc" >"$_mf_dir/$_sf"
+                      done
+                      tar --zstd -cpf "/tmp/splittest/srv/dl/$_mf_tar" -C "$_mf_dir" .
+                    }
+                    mkfruit gcc-run gcc-16.2.0-1.tar.zst "bin/gcc=gcc-bin" "meta/rdep.run=gcc/16.2.0-1:lib-gcc"
+                    mkfruit gcc-lib-gcc gcc-lib-gcc-16.2.0-1.tar.zst "lib/libgcc_s.so.1=libgcc" "meta/provides=libgcc_s.so.1 lib-gcc" "meta/rdep.lib-gcc="
+                    mkfruit gcc-lib-stdcxx gcc-lib-stdcxx-16.2.0-1.tar.zst "lib/libstdc++.so.6=libstdcxx" "meta/provides=libstdc++.so.6 lib-stdcxx" "meta/rdep.lib-stdcxx=gcc/16.2.0-1:lib-gcc"
+                    mkfruit c-app c-app-1.0-1.tar.zst "bin/c-app=c-bin" "meta/rdep.run=gcc/16.2.0-1:lib-gcc"
+                    mkfruit cpp-app cpp-app-1.0-1.tar.zst "bin/cpp-app=cpp-bin" "meta/rdep.run=gcc/16.2.0-1:lib-stdcxx"
+                    chmod +x /tmp/splittest/stage/gcc-run/bin/gcc /tmp/splittest/stage/c-app/bin/c-app /tmp/splittest/stage/cpp-app/bin/cpp-app
+                    tar --zstd -cpf /tmp/splittest/srv/dl/gcc-16.2.0-1.tar.zst -C /tmp/splittest/stage/gcc-run .
+                    tar --zstd -cpf /tmp/splittest/srv/dl/c-app-1.0-1.tar.zst -C /tmp/splittest/stage/c-app .
+                    tar --zstd -cpf /tmp/splittest/srv/dl/cpp-app-1.0-1.tar.zst -C /tmp/splittest/stage/cpp-app .
+
+                    cat >/tmp/splittest/srv/fresh-fruits.idx <<EOF
+P:c-app
+V:1.0-1
+U:http://127.0.0.1:18090/dl
+A:run
+D:gcc/16.2.0-1
+R:run=gcc/16.2.0-1:lib-gcc
+
+P:cpp-app
+V:1.0-1
+U:http://127.0.0.1:18090/dl
+A:run
+D:gcc/16.2.0-1
+R:run=gcc/16.2.0-1:lib-stdcxx
+
+P:gcc
+V:16.2.0-1
+U:http://127.0.0.1:18090/dl
+A:run lib-gcc lib-stdcxx
+R:run=gcc/16.2.0-1:lib-gcc lib-gcc=- lib-stdcxx=gcc/16.2.0-1:lib-gcc
+EOF
+                    cp /tmp/splittest/srv/fresh-fruits.idx /tmp/splittest/srv/fruits.idx
+                    rsign sign /tmp/splittest/srv/fresh-fruits.idx -s /tmp/sigtest/cur.key -x /tmp/splittest/srv/fresh-fruits.idx.minisig -t "channel=rolling ts=4000"
+                    httpd -p 18090 -h /tmp/splittest/srv
+                    export UNY_INDEX_BASE_URL=http://127.0.0.1:18090
+                    unyp update
+
+                    # 1. C binary pulls gcc:lib-gcc and NOT gcc:run or gcc:lib-stdcxx
+                    unyp si c-app
+                    grep -Fxq "lib-gcc" /uny/pkg/gcc/16.2.0-1/meta/splits
+                    ! grep -Fxq "run" /uny/pkg/gcc/16.2.0-1/meta/splits
+                    ! grep -Fxq "lib-stdcxx" /uny/pkg/gcc/16.2.0-1/meta/splits
+                    [ ! -e /uny/pkg/gcc/16.2.0-1/bin/gcc ]
+                    [ -f /uny/pkg/gcc/16.2.0-1/lib/libgcc_s.so.1 ]
+
+                    # 2. C++ binary pulls gcc:lib-stdcxx (and reuses gcc:lib-gcc), still NOT gcc:run
+                    unyp si cpp-app
+                    grep -Fxq "lib-gcc" /uny/pkg/gcc/16.2.0-1/meta/splits
+                    grep -Fxq "lib-stdcxx" /uny/pkg/gcc/16.2.0-1/meta/splits
+                    ! grep -Fxq "run" /uny/pkg/gcc/16.2.0-1/meta/splits
+                    [ ! -e /uny/pkg/gcc/16.2.0-1/bin/gcc ]
+                    [ -f /uny/pkg/gcc/16.2.0-1/lib/libstdc++.so.6 ]
+
+                    # 3. Overlaying gcc:run skips re-downloading lib-gcc
+                    rm -f /uny/cache/pkg/gcc-lib-gcc-16.2.0-1.tar.zst
+                    unyp si gcc
+                    grep -Fxq "run" /uny/pkg/gcc/16.2.0-1/meta/splits
+                    [ -f /uny/pkg/gcc/16.2.0-1/bin/gcc ]
+                    [ ! -e /uny/cache/pkg/gcc-lib-gcc-16.2.0-1.tar.zst ]
+
+                    # 4. unyp remove refuses while c-app/cpp-app still reference gcc splits;
+                    #    unyp gc preserves shared gcc splits until c-app/cpp-app are removed
+                    if unyp remove gcc 2>/dev/null; then echo "ERROR: unyp remove gcc succeeded despite active split deps" >&2; exit 1; fi
+                    unyp gc 1
+                    [ -d /uny/pkg/gcc/16.2.0-1 ]
+                    unyp remove c-app cpp-app
+                    unyp remove -f gcc
+                    [ ! -d /uny/pkg/gcc/16.2.0-1 ]
+                    unyp si c-app
+                    [ -d /uny/pkg/gcc/16.2.0-1 ]
+                    unyp gc 1
+                    [ -d /uny/pkg/gcc/16.2.0-1 ]
+                    unyp remove c-app
+                    unyp gc 1
+                    [ ! -d /uny/pkg/gcc/16.2.0-1 ]
+
+                    # 5. Single-file split subpath extraction with globbing
+                    unyp i "gcc/16.2.0-1/nd:lib-gcc/lib/libgcc_s.so*"
+                    [ -f /uny/pkg/gcc/16.2.0-1/lib/libgcc_s.so.1 ]
+                    [ ! -e /uny/pkg/gcc/16.2.0-1/bin/gcc ]
+                    rm -rf /uny/pkg/gcc
+                    unyp i "gcc/16.2.0-1:lib-gcc/lib/libgcc_s.so.1"
+                    [ -f /uny/pkg/gcc/16.2.0-1/lib/libgcc_s.so.1 ]
+                    [ ! -e /uny/pkg/gcc/16.2.0-1/bin/gcc ]
                   '
