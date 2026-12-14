@@ -689,8 +689,21 @@ unyp_verify() {
                 _dep_p="${_dep_pv%%/*}"
                 _dep_v="${_dep_pv#*/}"
                 if ! uny_split_is_installed "$_dep_p" "$_dep_v" "$_dep_sp"; then
-                    echo "MISSING SPLIT DEP for ${_owner_key}:${_sp} -> ${_dep_pv}:${_dep_sp}"
-                    _missing_splits=$((_missing_splits + 1))
+                    # Accept another installed version/revision of the same package
+                    # providing the required split (e.g. glibc/2.44-5 after upgrading 2.44-3).
+                    _split_ok=0
+                    for _cand_dir in /uny/pkg/"$_dep_p"/*; do
+                        [ -d "$_cand_dir" ] || continue
+                        _cand_v="${_cand_dir##*/}"
+                        if uny_split_is_installed "$_dep_p" "$_cand_v" "$_dep_sp"; then
+                            _split_ok=1
+                            break
+                        fi
+                    done
+                    if [ "$_split_ok" -eq 0 ]; then
+                        echo "MISSING SPLIT DEP for ${_owner_key}:${_sp} -> ${_dep_pv}:${_dep_sp}"
+                        _missing_splits=$((_missing_splits + 1))
+                    fi
                 fi
             done <"$_srdep"
         done <"$_splits_file"
