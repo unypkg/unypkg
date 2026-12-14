@@ -141,27 +141,11 @@ jobs:
                     tar --zstd -cpf /tmp/splittest/srv/dl/c-app-1.0-1.tar.zst -C /tmp/splittest/stage/c-app .
                     tar --zstd -cpf /tmp/splittest/srv/dl/cpp-app-1.0-1.tar.zst -C /tmp/splittest/stage/cpp-app .
 
-                    cat >/tmp/splittest/srv/fresh-fruits.idx <<EOF
-P:c-app
-V:1.0-1
-U:http://127.0.0.1:18090/dl
-A:run
-D:gcc/16.2.0-1
-R:run=gcc/16.2.0-1:lib-gcc
-
-P:cpp-app
-V:1.0-1
-U:http://127.0.0.1:18090/dl
-A:run
-D:gcc/16.2.0-1
-R:run=gcc/16.2.0-1:lib-stdcxx
-
-P:gcc
-V:16.2.0-1
-U:http://127.0.0.1:18090/dl
-A:run lib-gcc lib-stdcxx
-R:run=gcc/16.2.0-1:lib-gcc lib-gcc=- lib-stdcxx=gcc/16.2.0-1:lib-gcc
-EOF
+                    printf "%s\n" \
+                      "P:c-app" "V:1.0-1" "U:http://127.0.0.1:18090/dl" "A:run" "D:gcc/16.2.0-1" "R:run=gcc/16.2.0-1:lib-gcc" "" \
+                      "P:cpp-app" "V:1.0-1" "U:http://127.0.0.1:18090/dl" "A:run" "D:gcc/16.2.0-1" "R:run=gcc/16.2.0-1:lib-stdcxx" "" \
+                      "P:gcc" "V:16.2.0-1" "U:http://127.0.0.1:18090/dl" "A:run lib-gcc lib-stdcxx" "R:run=gcc/16.2.0-1:lib-gcc lib-gcc=- lib-stdcxx=gcc/16.2.0-1:lib-gcc" \
+                      >/tmp/splittest/srv/fresh-fruits.idx
                     cp /tmp/splittest/srv/fresh-fruits.idx /tmp/splittest/srv/fruits.idx
                     rsign sign /tmp/splittest/srv/fresh-fruits.idx -s /tmp/sigtest/cur.key -x /tmp/splittest/srv/fresh-fruits.idx.minisig -t "channel=rolling ts=4000"
                     httpd -p 18090 -h /tmp/splittest/srv
