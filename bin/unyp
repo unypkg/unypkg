@@ -633,6 +633,7 @@ unyp_autoremove() {
 unyp_verify() {
     _failures=0
     _broken=0
+    _missing_interps=0
     _bad_rpaths=0
 
     _symlinks_file="/tmp/.uny_vlinks_$$"
@@ -658,6 +659,18 @@ unyp_verify() {
             _failures=$((_failures + 1))
         fi
         if command -v readelf >/dev/null 2>&1; then
+            _interp="$(readelf -lW "$_elf" 2>/dev/null | awk '
+                /Requesting program interpreter:/ {
+                    sub(/.*Requesting program interpreter:[[:space:]]*/, "")
+                    sub(/\].*/, "")
+                    print
+                    exit
+                }
+            ' || true)"
+            if [ -n "$_interp" ] && [ ! -e "$_interp" ]; then
+                echo "MISSING INTERP in $_elf: $_interp"
+                _missing_interps=$((_missing_interps + 1))
+            fi
             _rpath="$(readelf -d "$_elf" 2>/dev/null | grep -E '\((RPATH|RUNPATH)\)' || true)"
             case "$_rpath" in
             */uny/build/* | *RIGIN*)
@@ -709,8 +722,8 @@ unyp_verify() {
         done <"$_splits_file"
     done
 
-    echo "Verification summary: broken_symlinks=$_broken missing_libs=$_failures bad_rpaths=$_bad_rpaths missing_splits=$_missing_splits"
-    [ "$_broken" -eq 0 ] && [ "$_failures" -eq 0 ] && [ "$_bad_rpaths" -eq 0 ] && [ "$_missing_splits" -eq 0 ]
+    echo "Verification summary: broken_symlinks=$_broken missing_libs=$_failures missing_interps=$_missing_interps bad_rpaths=$_bad_rpaths missing_splits=$_missing_splits"
+    [ "$_broken" -eq 0 ] && [ "$_failures" -eq 0 ] && [ "$_missing_interps" -eq 0 ] && [ "$_bad_rpaths" -eq 0 ] && [ "$_missing_splits" -eq 0 ]
 }
 
 list_packages() {

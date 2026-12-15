@@ -199,4 +199,18 @@ jobs:
                     unyp i "gcc/16.2.0-1:lib-gcc/lib/libgcc_s.so.1"
                     [ -f /uny/pkg/gcc/16.2.0-1/lib/libgcc_s.so.1 ]
                     [ ! -e /uny/pkg/gcc/16.2.0-1/bin/gcc ]
+
+                    # M4.6.0: PT_INTERP check in unyp verify under BusyBox ash
+                    rm -rf /uny/pkg/badinterp
+                    apk add --no-cache binutils patchelf
+                    mkdir -p /uny/pkg/badinterp/1.0-1/bin
+                    cp /bin/busybox /uny/pkg/badinterp/1.0-1/bin/badelf
+                    chmod +x /uny/pkg/badinterp/1.0-1/bin/badelf
+                    patchelf --set-interpreter /uny/pkg/glibc/9.99-9/lib/ld-linux-x86-64.so.2 /uny/pkg/badinterp/1.0-1/bin/badelf
+                    _vout="$(unyp verify 2>&1 || true)"
+                    echo "$_vout"
+                    echo "$_vout" | grep -q "MISSING INTERP in /uny/pkg/badinterp/1.0-1/bin/badelf: /uny/pkg/glibc/9.99-9/lib/ld-linux-x86-64.so.2"
+                    echo "$_vout" | grep -q "missing_interps=1"
+                    if unyp verify >/dev/null 2>&1; then echo "ERROR: unyp verify passed with broken PT_INTERP" >&2; exit 1; fi
+                    rm -rf /uny/pkg/badinterp
                   '
