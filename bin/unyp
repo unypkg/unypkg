@@ -90,7 +90,7 @@ install_packages() {
                 _dep="${_dep#unypkg/}"
                 _dep_base="${_dep%:*}"
                 _dep_pkg="${_dep_base%%/*}"
-                if [ ! -d "/uny/pkg/$_dep_base" ] && ! uny_latest_pkg_dir "$_dep_pkg" >/dev/null 2>&1; then
+                if [ ! -d "/uny/pkg/$_dep_base" ]; then
                     _has_missing_dep="yes"
                     break
                 fi
@@ -109,7 +109,7 @@ install_packages() {
                     _dep="${_dep#unypkg/}"
                     _dep_base="${_dep%:*}"
                     _dep_pkg="${_dep_base%%/*}"
-                    if [ ! -d "/uny/pkg/$_dep_base" ] && ! uny_latest_pkg_dir "$_dep_pkg" >/dev/null 2>&1; then
+                    if [ ! -d "/uny/pkg/$_dep_base" ]; then
                         _dep_rel="$(printf '%s' "$_dep" | tr '/' '-')"
                         if [ "$_tty_single" = "yes" ]; then
                             printf '\r\033[K%s: Installed, Installing dependencies... (%s)' "${pkg_release}" "$_dep_rel"
@@ -702,21 +702,8 @@ unyp_verify() {
                 _dep_p="${_dep_pv%%/*}"
                 _dep_v="${_dep_pv#*/}"
                 if ! uny_split_is_installed "$_dep_p" "$_dep_v" "$_dep_sp"; then
-                    # Accept another installed version/revision of the same package
-                    # providing the required split (e.g. glibc/2.44-5 after upgrading 2.44-3).
-                    _split_ok=0
-                    for _cand_dir in /uny/pkg/"$_dep_p"/*; do
-                        [ -d "$_cand_dir" ] || continue
-                        _cand_v="${_cand_dir##*/}"
-                        if uny_split_is_installed "$_dep_p" "$_cand_v" "$_dep_sp"; then
-                            _split_ok=1
-                            break
-                        fi
-                    done
-                    if [ "$_split_ok" -eq 0 ]; then
-                        echo "MISSING SPLIT DEP for ${_owner_key}:${_sp} -> ${_dep_pv}:${_dep_sp}"
-                        _missing_splits=$((_missing_splits + 1))
-                    fi
+                    echo "MISSING SPLIT DEP for ${_owner_key}:${_sp} -> ${_dep_pv}:${_dep_sp}"
+                    _missing_splits=$((_missing_splits + 1))
                 fi
             done <"$_srdep"
         done <"$_splits_file"

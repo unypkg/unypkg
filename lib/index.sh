@@ -199,8 +199,21 @@ uny_resolve_split_closure() {
     _rsc_idx="$1"
     shift
     [ -s "$_rsc_idx" ] || return 1
+
+    _rsc_stored="/uny/cache/stored-fruits.idx"
+    case "$_rsc_idx" in
+    /uny/cache/fresh-fruits.idx | /uny/cache/fruits.idx)
+        [ -s "$_rsc_stored" ] || uny_fetch_index_file "stored-fruits.idx" "$_rsc_stored" >/dev/null 2>&1 || true
+        ;;
+    esac
+
     [ $# -gt 0 ] || return 0
     _rsc_roots="$*"
+    if [ -s "$_rsc_stored" ] && [ "$_rsc_idx" != "$_rsc_stored" ]; then
+        set -- "$_rsc_stored" "$_rsc_idx"
+    else
+        set -- "$_rsc_idx"
+    fi
     awk -v roots="$_rsc_roots" '
         BEGIN { RS=""; FS="\n" }
         {
@@ -306,7 +319,7 @@ uny_resolve_split_closure() {
                 if (root_arr[k] != "") emit(root_arr[k])
             }
         }
-    ' "$_rsc_idx"
+    ' "$@"
 }
 
 uny_lookup_index_file() {
