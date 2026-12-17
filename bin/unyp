@@ -17,18 +17,18 @@ unypkg_install_dir="$(
 install_packages() {
     for pkgopt in "$@"; do
         case "$pkgopt" in
-        -v | --verbose)
-            UNY_VERBOSE=1
-            export UNY_VERBOSE
-            continue
-            ;;
+            -v | --verbose)
+                UNY_VERBOSE=1
+                export UNY_VERBOSE
+                continue
+                ;;
         esac
         parse_pkg_options
         case "$pkg" in
-        trunk | sapling | seedling)
-            uny_install_rootfs || exit 1
-            continue
-            ;;
+            trunk | sapling | seedling)
+                uny_install_rootfs || exit 1
+                continue
+                ;;
         esac
         get_pkg_release_version_and_download_url || exit 1
 
@@ -134,22 +134,22 @@ install_packages() {
                 [ -L "$_dep_link" ] && [ ! -e "$_dep_link" ] || continue
                 _orig_target="$(readlink "$_dep_link" 2>/dev/null || true)"
                 case "$_orig_target" in
-                /uny/pkg/*/*)
-                    _link_rel="${_orig_target#/uny/pkg/}"
-                    _dep_pkg="${_link_rel%%/*}"
-                    _actual_dep_dir="$(uny_latest_pkg_dir "$_dep_pkg" 2>/dev/null || true)"
-                    if [ -n "$_actual_dep_dir" ]; then
-                        _rel_lib="${_link_rel#*/}"
-                        _soname_lib="lib/$(basename "$_dep_link")"
-                        if [ -e "${_actual_dep_dir}/${_rel_lib}" ]; then
-                            rm -f "$_dep_link"
-                            ln -s "${_actual_dep_dir}/${_rel_lib}" "$_dep_link"
-                        elif [ -e "${_actual_dep_dir}/${_soname_lib}" ]; then
-                            rm -f "$_dep_link"
-                            ln -s "${_actual_dep_dir}/${_soname_lib}" "$_dep_link"
+                    /uny/pkg/*/*)
+                        _link_rel="${_orig_target#/uny/pkg/}"
+                        _dep_pkg="${_link_rel%%/*}"
+                        _actual_dep_dir="$(uny_latest_pkg_dir "$_dep_pkg" 2>/dev/null || true)"
+                        if [ -n "$_actual_dep_dir" ]; then
+                            _rel_lib="${_link_rel#*/}"
+                            _soname_lib="lib/$(basename "$_dep_link")"
+                            if [ -e "${_actual_dep_dir}/${_rel_lib}" ]; then
+                                rm -f "$_dep_link"
+                                ln -s "${_actual_dep_dir}/${_rel_lib}" "$_dep_link"
+                            elif [ -e "${_actual_dep_dir}/${_soname_lib}" ]; then
+                                rm -f "$_dep_link"
+                                ln -s "${_actual_dep_dir}/${_soname_lib}" "$_dep_link"
+                            fi
                         fi
-                    fi
-                    ;;
+                        ;;
                 esac
             done
         elif [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
@@ -178,7 +178,7 @@ system_install_packages() {
     mkdir -p /uny/ver
     for pkgopt in "$@"; do
         case "$pkgopt" in
-        -v | --verbose) continue ;;
+            -v | --verbose) continue ;;
         esac
         parse_pkg_options
         if ! grep -q "^+ unypkg/${pkg}\$" /uny/ver/local 2>/dev/null; then
@@ -249,7 +249,7 @@ unyp_upgrade() {
         _p="${_spec%%/*}"
         _pfx=""
         case "$_spec" in
-        */*) _pfx="${_spec#*/}" ;;
+            */*) _pfx="${_spec#*/}" ;;
         esac
 
         if [ ! -d "/uny/pkg/$_p" ]; then
@@ -286,9 +286,9 @@ unyp_upgrade() {
             _install_spec="${_p}/${_avail_ver}"
             for _part in $_parts; do
                 case "$_part" in
-                dev) _install_spec="${_install_spec}/dev" ;;
-                doc) _install_spec="${_install_spec}/doc" ;;
-                src) _install_spec="${_install_spec}/src" ;;
+                    dev) _install_spec="${_install_spec}/dev" ;;
+                    doc) _install_spec="${_install_spec}/doc" ;;
+                    src) _install_spec="${_install_spec}/src" ;;
                 esac
             done
             echo "Upgrading ${_p}: ${_inst_ver} -> ${_avail_ver} (${_parts})"
@@ -324,11 +324,11 @@ unyp_remove() {
     _force="no"
     while [ $# -gt 0 ]; do
         case "$1" in
-        -f | --force)
-            _force="yes"
-            shift
-            ;;
-        *) break ;;
+            -f | --force)
+                _force="yes"
+                shift
+                ;;
+            *) break ;;
         esac
     done
 
@@ -342,7 +342,7 @@ unyp_remove() {
         _p="${_spec%%/*}"
         _v=""
         case "$_spec" in
-        */*) _v="${_spec#*/}" ;;
+            */*) _v="${_spec#*/}" ;;
         esac
 
         if [ "$_p" = "unypkg" ]; then
@@ -410,11 +410,11 @@ unyp_search() {
     _use_stored="no"
     while [ $# -gt 0 ]; do
         case "$1" in
-        -a | --all)
-            _use_stored="yes"
-            shift
-            ;;
-        *) break ;;
+            -a | --all)
+                _use_stored="yes"
+                shift
+                ;;
+            *) break ;;
         esac
     done
     uny_search_index "${1:-}" "$_use_stored"
@@ -478,17 +478,17 @@ unyp_gc() {
         [ -n "$_bin_link" ] || continue
         _target="$(readlink -f "$_bin_link" 2>/dev/null || true)"
         case "$_target" in
-        /uny/pkg/*)
-            _pkg_key="$(printf '%s\n' "${_target#/uny/pkg/}" | cut -d/ -f1,2)"
-            _split_key="${_pkg_key}:run"
-            if ! grep -Fxq "$_split_key" "$_live_splits"; then
-                echo "$_split_key" >>"$_live_splits"
-                echo "$_split_key" >>"$_queue_file"
-            fi
-            if ! grep -Fxq "$_pkg_key" "$_live_file"; then
-                echo "$_pkg_key" >>"$_live_file"
-            fi
-            ;;
+            /uny/pkg/*)
+                _pkg_key="$(printf '%s\n' "${_target#/uny/pkg/}" | cut -d/ -f1,2)"
+                _split_key="${_pkg_key}:run"
+                if ! grep -Fxq "$_split_key" "$_live_splits"; then
+                    echo "$_split_key" >>"$_live_splits"
+                    echo "$_split_key" >>"$_queue_file"
+                fi
+                if ! grep -Fxq "$_pkg_key" "$_live_file"; then
+                    echo "$_pkg_key" >>"$_live_file"
+                fi
+                ;;
         esac
     done <"$_links_file"
     rm -f "$_links_file"
@@ -507,8 +507,8 @@ unyp_gc() {
                     _rdep="${_rdep#unypkg/}"
                     _dep_key="${_rdep%:*}"
                     case "$_rdep" in
-                    *:*) _dep_sp="${_rdep##*:}" ;;
-                    *) _dep_sp="run" ;;
+                        *:*) _dep_sp="${_rdep##*:}" ;;
+                        *) _dep_sp="run" ;;
                     esac
                     _dep_split_key="${_dep_key}:${_dep_sp}"
                     if [ -d "/uny/pkg/$_dep_key" ]; then
@@ -528,17 +528,17 @@ unyp_gc() {
                         [ -L "$_dep_link" ] || continue
                         _target="$(readlink -f "$_dep_link" 2>/dev/null || true)"
                         case "$_target" in
-                        /uny/pkg/*)
-                            _dep_key="$(printf '%s\n' "${_target#/uny/pkg/}" | cut -d/ -f1,2)"
-                            _dep_split_key="${_dep_key}:run"
-                            if ! grep -Fxq "$_dep_split_key" "$_live_splits"; then
-                                echo "$_dep_split_key" >>"$_live_splits"
-                                echo "$_dep_split_key" >>"$_next_queue"
-                            fi
-                            if ! grep -Fxq "$_dep_key" "$_live_file"; then
-                                echo "$_dep_key" >>"$_live_file"
-                            fi
-                            ;;
+                            /uny/pkg/*)
+                                _dep_key="$(printf '%s\n' "${_target#/uny/pkg/}" | cut -d/ -f1,2)"
+                                _dep_split_key="${_dep_key}:run"
+                                if ! grep -Fxq "$_dep_split_key" "$_live_splits"; then
+                                    echo "$_dep_split_key" >>"$_live_splits"
+                                    echo "$_dep_split_key" >>"$_next_queue"
+                                fi
+                                if ! grep -Fxq "$_dep_key" "$_live_file"; then
+                                    echo "$_dep_key" >>"$_live_file"
+                                fi
+                                ;;
                         esac
                     done
                 fi
@@ -575,7 +575,7 @@ unyp_gc() {
         [ -d "$_pkg_dir" ] || continue
         _pkg_key="${_pkg_dir#/uny/pkg/}"
         case "$_pkg_key" in
-        unypkg/*) continue ;;
+            unypkg/*) continue ;;
         esac
         if ! grep -Fxq "$_pkg_key" "$_live_file"; then
             echo "Garbage collecting unreferenced package: $_pkg_key"
@@ -649,10 +649,22 @@ unyp_verify() {
 
     _elfs_file="/tmp/.uny_velfs_$$"
     find /uny/pkg -type f -executable 2>/dev/null >"$_elfs_file"
+    _uny_ldso=""
+    for _cand in /uny/pkg/glibc/*/lib/ld-linux-*.so*; do
+        [ -x "$_cand" ] && _uny_ldso="$_cand"
+    done
     while IFS= read -r _elf; do
         [ -n "$_elf" ] || continue
         uny_is_elf "$_elf" || continue
-        _missing="$(ldd "$_elf" 2>/dev/null | grep 'not found' || true)"
+        _pkg_rel="${_elf#/uny/pkg/}"
+        _pkg_dir="/uny/pkg/${_pkg_rel%%/*}"
+        _pkg_rest="${_pkg_rel#*/}"
+        _pkg_lib="${_pkg_dir}/${_pkg_rest%%/*}/lib"
+        if [ -n "$_uny_ldso" ]; then
+            _missing="$(LD_LIBRARY_PATH="${_pkg_lib}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" "$_uny_ldso" --list "$_elf" 2>/dev/null | grep 'not found' || true)"
+        else
+            _missing="$(ldd "$_elf" 2>/dev/null | grep 'not found' || true)"
+        fi
         if [ -n "$_missing" ]; then
             echo "MISSING LIB in $_elf:"
             echo "$_missing"
@@ -673,10 +685,10 @@ unyp_verify() {
             fi
             _rpath="$(readelf -d "$_elf" 2>/dev/null | grep -E '\((RPATH|RUNPATH)\)' || true)"
             case "$_rpath" in
-            */uny/build/* | *RIGIN*)
-                echo "BAD RPATH in $_elf: $_rpath"
-                _bad_rpaths=$((_bad_rpaths + 1))
-                ;;
+                */uny/build/* | *[!O]RIGIN*)
+                    echo "BAD RPATH in $_elf: $_rpath"
+                    _bad_rpaths=$((_bad_rpaths + 1))
+                    ;;
             esac
         fi
     done <"$_elfs_file"
@@ -696,8 +708,8 @@ unyp_verify() {
                 _rline="${_rline#unypkg/}"
                 _dep_pv="${_rline%:*}"
                 case "$_rline" in
-                *:*) _dep_sp="${_rline##*:}" ;;
-                *) _dep_sp="run" ;;
+                    *:*) _dep_sp="${_rline##*:}" ;;
+                    *) _dep_sp="run" ;;
                 esac
                 _dep_p="${_dep_pv%%/*}"
                 _dep_v="${_dep_pv#*/}"
@@ -742,91 +754,91 @@ unyp_status() {
 
 while [ $# -gt 0 ]; do
     case "$1" in
-    -v | --verbose)
-        UNY_VERBOSE=1
-        export UNY_VERBOSE
-        shift
-        ;;
-    --allow-downgrade)
-        UNY_ALLOW_DOWNGRADE=1
-        export UNY_ALLOW_DOWNGRADE
-        shift
-        ;;
-    *) break ;;
+        -v | --verbose)
+            UNY_VERBOSE=1
+            export UNY_VERBOSE
+            shift
+            ;;
+        --allow-downgrade)
+            UNY_ALLOW_DOWNGRADE=1
+            export UNY_ALLOW_DOWNGRADE
+            shift
+            ;;
+        *) break ;;
     esac
 done
 
 case "${1:-}" in
-i | inst | install)
-    shift
-    install_packages "$@"
-    ;;
-si | sysi | sysinst | system-install)
-    shift
-    system_install_packages "$@"
-    ;;
-sync)
-    shift
-    unyp_sync "$@"
-    ;;
-upgrade)
-    shift
-    unyp_upgrade "$@"
-    ;;
-rm | remove | uninstall)
-    shift
-    unyp_remove "$@"
-    ;;
-s | search)
-    shift
-    unyp_search "$@"
-    ;;
-info | show)
-    shift
-    unyp_info "$@"
-    ;;
-rb | rollback)
-    shift
-    unyp_rollback "$@"
-    ;;
-gc)
-    shift
-    unyp_gc "$@"
-    ;;
-autoremove | ar)
-    unyp_autoremove
-    ;;
-verify)
-    unyp_verify
-    ;;
-st | status)
-    unyp_status
-    ;;
-l | ls | list)
-    shift
-    list_packages "$@"
-    ;;
-u | update)
-    shift
-    while [ $# -gt 0 ]; do
-        case "$1" in
-        --allow-downgrade)
-            UNY_ALLOW_DOWNGRADE=1
-            export UNY_ALLOW_DOWNGRADE
-            ;;
-        esac
+    i | inst | install)
         shift
-    done
-    uny_refresh_index && echo "Updated harvest index (/uny/cache/fruits.idx)."
-    ;;
-uu | upd | upduny | update-unypkg)
-    update_unypkg
-    exit 0
-    ;;
--V | --version | version)
-    unyp_version
-    ;;
-*)
-    print_help_unyp
-    ;;
+        install_packages "$@"
+        ;;
+    si | sysi | sysinst | system-install)
+        shift
+        system_install_packages "$@"
+        ;;
+    sync)
+        shift
+        unyp_sync "$@"
+        ;;
+    upgrade)
+        shift
+        unyp_upgrade "$@"
+        ;;
+    rm | remove | uninstall)
+        shift
+        unyp_remove "$@"
+        ;;
+    s | search)
+        shift
+        unyp_search "$@"
+        ;;
+    info | show)
+        shift
+        unyp_info "$@"
+        ;;
+    rb | rollback)
+        shift
+        unyp_rollback "$@"
+        ;;
+    gc)
+        shift
+        unyp_gc "$@"
+        ;;
+    autoremove | ar)
+        unyp_autoremove
+        ;;
+    verify)
+        unyp_verify
+        ;;
+    st | status)
+        unyp_status
+        ;;
+    l | ls | list)
+        shift
+        list_packages "$@"
+        ;;
+    u | update)
+        shift
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --allow-downgrade)
+                    UNY_ALLOW_DOWNGRADE=1
+                    export UNY_ALLOW_DOWNGRADE
+                    ;;
+            esac
+            shift
+        done
+        uny_refresh_index && echo "Updated harvest index (/uny/cache/fruits.idx)."
+        ;;
+    uu | upd | upduny | update-unypkg)
+        update_unypkg
+        exit 0
+        ;;
+    -V | --version | version)
+        unyp_version
+        ;;
+    *)
+        print_help_unyp
+        ;;
 esac
