@@ -420,15 +420,197 @@ fetch_cached_fruit() {
     cache_file="/uny/cache/pkg/${asset_name}"
     mkdir -p /uny/cache/pkg
     if [ ! -s "$cache_file" ]; then
-        tmp_dl="${cache_file}.tmp.$$"
-        if uny_http_get "${download_url}/${asset_name}" "$tmp_dl" 2>/dev/null && [ -s "$tmp_dl" ]; then
-            mv -f "$tmp_dl" "$cache_file"
-        else
+        _fc_max=3
+        _fc_try=1
+        while [ "$_fc_try" -le "$_fc_max" ]; do
+            tmp_dl="$(mktemp "${cache_file}.tmp.XXXXXX")" || tmp_dl="${cache_file}.tmp.$$.${_fc_try}"
+            if uny_http_get "${download_url}/${asset_name}" "$tmp_dl" 2>/dev/null && [ -s "$tmp_dl" ]; then
+                mv -f "$tmp_dl" "$cache_file"
+                return 0
+            fi
             rm -f "$tmp_dl"
-            return 1
-        fi
+            if [ "$_fc_try" -lt "$_fc_max" ]; then
+                sleep $((_fc_try * 2))
+            fi
+            _fc_try=$((_fc_try + 1))
+        done
+        return 1
     fi
     return 0
+}
+
+# Check if the harvest index advertises a given split in A: for pkg/ver.
+uny_index_has_split() {
+    _ihs_idx="$1"
+    _ihs_pkg="$2"
+    _ihs_ver="$3"
+    _ihs_split="$4"
+    [ -s "$_ihs_idx" ] || return 1
+    awk -v p="$_ihs_pkg" -v v="$_ihs_ver" -v sp="$_ihs_split" '
+        BEGIN { RS=""; FS="\n"; found=0 }
+        {
+            cp=""; cv=""; ca=""
+            for (i = 1; i <= NF; i++) {
+                if (substr($i, 1, 2) == "P:") cp = substr($i, 3)
+                else if (substr($i, 1, 2) == "V:") cv = substr($i, 3)
+                else if (substr($i, 1, 2) == "A:") ca = substr($i, 3)
+            }
+            if (cp == p && cv == v && index(" " ca " ", " " sp " ") > 0) {
+                found = 1
+                exit
+            }
+        }
+        END { exit(found ? 0 : 1) }
+    ' "$_ihs_idx"
+}
+
+# Group a dependency-first split plan (<pkg>\t<ver>\t<split>\t<url>) into:
+#   1. <units_out>: <id>\t<pkg>\t<ver>\t<url>\t<split1 split2 ...>
+#      (all splits of the same <pkg>/<ver> grouped into a single worker unit)
+#   2. <order_out>: <pkg>\t<ver> in bottom-up topological order (deps first)
+# Usage: uny_group_and_topo_plan <idx_file> <plan_file> <units_out> <order_out>
+uny_group_and_topo_plan() {
+    _gtp_idx="$1"
+    _gtp_plan="$2"
+    _gtp_units="$3"
+    _gtp_order="$4"
+    [ -s "$_gtp_plan" ] || {
+        : >"$_gtp_units"
+        : >"$_gtp_order"
+        return 0
+    }
+
+    _gtp_stored="/uny/cache/stored-fruits.idx"
+    if [ -s "$_gtp_stored" ] && [ "$_gtp_idx" != "$_gtp_stored" ]; then
+        _gtp_idx_args_1="$_gtp_stored"
+        _gtp_idx_args_2="$_gtp_idx"
+    else
+        _gtp_idx_args_1="$_gtp_idx"
+        _gtp_idx_args_2=""
+    fi
+
+    # Build Phase 2 worker units (one per <pkg>/<ver>) preserving first-seen order
+    awk -F'\t' '
+        NF >= 3 && $1 != "" && $2 != "" {
+            pv = $1 "/" $2
+            sp = ($3 != "" ? $3 : "run")
+            u = $4
+            if (!(pv in seen_pv)) {
+                seen_pv[pv] = 1
+                n_pv++
+                pv_list[n_pv] = pv
+                pv_pkg[pv] = $1
+                pv_ver[pv] = $2
+                pv_url[pv] = u
+                pv_splits[pv] = ""
+            } else if (pv_url[pv] == "" && u != "") {
+                pv_url[pv] = u
+            }
+            key = pv ":" sp
+            if (!(key in seen_sp)) {
+                seen_sp[key] = 1
+                pv_splits[pv] = (pv_splits[pv] == "" ? sp : pv_splits[pv] " " sp)
+            }
+        }
+        END {
+            for (i = 1; i <= n_pv; i++) {
+                pv = pv_list[i]
+                print i "\t" pv_pkg[pv] "\t" pv_ver[pv] "\t" pv_url[pv] "\t" pv_splits[pv]
+            }
+        }
+    ' "$_gtp_plan" >"$_gtp_units"
+
+    # Compute bottom-up topological order of <pkg>/<ver> using index R:/D: edges
+    # shellcheck disable=SC2086
+    awk -v units_file="$_gtp_units" '
+        BEGIN {
+            FS = "\t"
+            while ((getline line < units_file) > 0) {
+                if (line == "") continue
+                split(line, u, "\t")
+                pv = u[2] "/" u[3]
+                if (!(pv in target)) {
+                    target[pv] = 1
+                    n_t++
+                    t_list[n_t] = pv
+                    t_pkg[pv] = u[2]
+                    t_ver[pv] = u[3]
+                }
+            }
+            close(units_file)
+            RS = ""
+            FS = "\n"
+        }
+        {
+            p = ""; v = ""; d = ""; r = ""
+            for (i = 1; i <= NF; i++) {
+                line = $i
+                if (substr(line, 1, 2) == "P:") p = substr(line, 3)
+                else if (substr(line, 1, 2) == "V:") v = substr(line, 3)
+                else if (substr(line, 1, 2) == "D:") d = substr(line, 3)
+                else if (substr(line, 1, 2) == "R:") r = substr(line, 3)
+            }
+            if (p == "" || v == "") next
+            pv = p "/" v
+            if (!(pv in target)) next
+            if (r != "") {
+                nr = split(r, rarr, " ")
+                for (j = 1; j <= nr; j++) {
+                    eq = index(rarr[j], "=")
+                    if (eq <= 0) continue
+                    val = substr(rarr[j], eq + 1)
+                    if (val == "" || val == "-") continue
+                    nd = split(val, darr, ",")
+                    for (k = 1; k <= nd; k++) {
+                        dep = darr[k]
+                        sub(/^unypkg\//, "", dep)
+                        c = index(dep, ":")
+                        if (c > 0) dep = substr(dep, 1, c - 1)
+                        if (dep != "" && dep != pv && (dep in target)) {
+                            ekey = pv "|" dep
+                            if (!(ekey in seen_edge)) {
+                                seen_edge[ekey] = 1
+                                deps[pv] = (deps[pv] == "" ? dep : deps[pv] " " dep)
+                            }
+                        }
+                    }
+                }
+            } else if (d != "") {
+                nd = split(d, darr, " ")
+                for (j = 1; j <= nd; j++) {
+                    dep = darr[j]
+                    sub(/^unypkg\//, "", dep)
+                    c = index(dep, ":")
+                    if (c > 0) dep = substr(dep, 1, c - 1)
+                    if (dep != "" && dep != pv && (dep in target)) {
+                        ekey = pv "|" dep
+                        if (!(ekey in seen_edge)) {
+                            seen_edge[ekey] = 1
+                            deps[pv] = (deps[pv] == "" ? dep : deps[pv] " " dep)
+                        }
+                    }
+                }
+            }
+        }
+        function visit(node,   nd, arr, i) {
+            if (visited[node] || visiting[node]) return
+            visiting[node] = 1
+            if (deps[node] != "") {
+                nd = split(deps[node], arr, " ")
+                for (i = 1; i <= nd; i++) {
+                    if (arr[i] != "") visit(arr[i])
+                }
+            }
+            visiting[node] = 0
+            visited[node] = 1
+            print t_pkg[node] "\t" t_ver[node]
+        }
+        END {
+            for (i = 1; i <= n_t; i++) {
+                visit(t_list[i])
+            }
+        }
+    ' "$_gtp_idx_args_1" ${_gtp_idx_args_2:+"$_gtp_idx_args_2"} >"$_gtp_order"
 }
 
 uny_active_index_file() {

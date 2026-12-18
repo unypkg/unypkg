@@ -128,8 +128,11 @@ extract_fruit_archive() {
         return $?
     fi
 
-    _list_tmp="/tmp/.uny_tarlist_$$"
-    _want_tmp="/tmp/.uny_tarwant_$$"
+    _list_tmp="$(mktemp /tmp/.uny_tarlist.XXXXXX)" || return 1
+    _want_tmp="$(mktemp /tmp/.uny_tarwant.XXXXXX)" || {
+        rm -f "$_list_tmp"
+        return 1
+    }
     tar --zstd -tf "/uny/cache/pkg/${_efa_asset}" >"$_list_tmp" || {
         rm -f "$_list_tmp"
         return 1
@@ -328,7 +331,7 @@ uny_sync_configs() {
     _dst_etc="/uny/etc/$_name"
     mkdir -p "$_dst_etc"
 
-    _list_file="/tmp/.uny_cfg_$$"
+    _list_file="$(mktemp /tmp/.uny_cfg.XXXXXX)" || return 1
     find "$_src_etc" -type f >"$_list_file"
     while IFS= read -r _f; do
         [ -n "$_f" ] || continue
@@ -366,6 +369,205 @@ uny_run_pkg_hook() {
     esac
     UNY_PKG_NAME="$_hook_pkg" UNY_PKG_VER="$_hook_ver" UNY_PKG_DIR="$_hook_dir" \
         "$_hook_interp" "$_hook_script"
+}
+
+# Default parallel worker count: min(nproc, 4) with /proc/cpuinfo fallback.
+uny_default_jobs() {
+    _dj_cores=""
+    if command -v nproc >/dev/null 2>&1; then
+        _dj_cores="$(nproc 2>/dev/null || true)"
+    fi
+    if [ -z "$_dj_cores" ] && [ -r /proc/cpuinfo ]; then
+        _dj_cores="$(grep -c '^processor[[:space:]]*:' /proc/cpuinfo 2>/dev/null || true)"
+    fi
+    case "$_dj_cores" in
+    "" | *[!0-9]* | 0) _dj_cores=4 ;;
+    esac
+    if [ "$_dj_cores" -gt 4 ]; then
+        _dj_cores=4
+    fi
+    printf '%s\n' "$_dj_cores"
+}
+
+# Validate a requested jobs value as a positive integer; fall back to uny_default_jobs.
+uny_validate_jobs() {
+    _vj_raw="${1:-}"
+    case "$_vj_raw" in
+    "" | *[!0-9]* | 0) uny_default_jobs ;;
+    *) printf '%s\n' "$_vj_raw" ;;
+    esac
+}
+
+# Phase 2 worker: fetch, verify sha256, extract all splits for a single <pkg>/<ver>,
+# and record meta/splits. Never runs pre/post-install hooks.
+uny_worker_install_unit() {
+    _w_pkg="$1"
+    _w_ver="$2"
+    _w_url="$3"
+    _w_splits="$4"
+
+    for _w_sp in $_w_splits; do
+        [ -n "$_w_sp" ] || continue
+        extract_split_fruit "$_w_pkg" "$_w_ver" "$_w_sp" "$_w_url" || return 1
+    done
+    return 0
+}
+
+# Repair dangling /uny/pkg/<pkg>/<ver>/dep/* symlinks against latest installed dep dir.
+uny_repair_dep_links() {
+    _rdl_pkg="$1"
+    _rdl_ver="$2"
+    [ -d "/uny/pkg/${_rdl_pkg}/${_rdl_ver}/dep" ] || return 0
+    for _dep_link in "/uny/pkg/${_rdl_pkg}/${_rdl_ver}/dep"/*; do
+        [ -L "$_dep_link" ] && [ ! -e "$_dep_link" ] || continue
+        _orig_target="$(readlink "$_dep_link" 2>/dev/null || true)"
+        case "$_orig_target" in
+        /uny/pkg/*/*)
+            _link_rel="${_orig_target#/uny/pkg/}"
+            _dep_pkg="${_link_rel%%/*}"
+            _actual_dep_dir="$(uny_latest_pkg_dir "$_dep_pkg" 2>/dev/null || true)"
+            if [ -n "$_actual_dep_dir" ]; then
+                _rel_lib="${_link_rel#*/}"
+                _soname_lib="lib/$(basename "$_dep_link")"
+                if [ -e "${_actual_dep_dir}/${_rel_lib}" ]; then
+                    rm -f "$_dep_link"
+                    ln -s "${_actual_dep_dir}/${_rel_lib}" "$_dep_link"
+                elif [ -e "${_actual_dep_dir}/${_soname_lib}" ]; then
+                    rm -f "$_dep_link"
+                    ln -s "${_actual_dep_dir}/${_soname_lib}" "$_dep_link"
+                fi
+            fi
+            ;;
+        esac
+    done
+}
+
+# Phase 2 bounded POSIX sh worker pool (no xargs -P, no bash arrays).
+# Reads <id>\t<pkg>\t<ver>\t<url>\t<splits> from <units_file>.
+# Buffers each worker's stdout/stderr to <workdir>/logs/<id>.log and exit code to
+# <workdir>/rc/<id>, flushing logs cleanly on completion.
+# Stops launching new workers on first failure and returns non-zero after reaping active workers.
+uny_run_worker_pool() {
+    _wp_jobs="$1"
+    _wp_workdir="$2"
+    _wp_units="$3"
+
+    [ -s "$_wp_units" ] || return 0
+
+    if [ "$_wp_jobs" -le 1 ]; then
+        while IFS='	' read -r _wp_id _wp_pkg _wp_ver _wp_url _wp_splits; do
+            [ -n "$_wp_id" ] || continue
+            uny_worker_install_unit "$_wp_pkg" "$_wp_ver" "$_wp_url" "$_wp_splits" || return 1
+        done <"$_wp_units"
+        return 0
+    fi
+
+    mkdir -p "${_wp_workdir}/logs" "${_wp_workdir}/rc"
+
+    _wp_active_map=""
+    _wp_active_count=0
+    _wp_failed=0
+    _wp_interrupted=0
+    _wp_done_ids=""
+
+    _wp_kill_active() {
+        for _wp_pair in $_wp_active_map; do
+            _wp_kpid="${_wp_pair#*:}"
+            kill "$_wp_kpid" 2>/dev/null || true
+        done
+        for _wp_pair in $_wp_active_map; do
+            _wp_kpid="${_wp_pair#*:}"
+            wait "$_wp_kpid" 2>/dev/null || true
+        done
+    }
+
+    _wp_reap_done() {
+        _wp_new_map=""
+        _wp_new_count=0
+        for _wp_pair in $_wp_active_map; do
+            _wp_rid="${_wp_pair%%:*}"
+            _wp_rpid="${_wp_pair#*:}"
+            if ! kill -0 "$_wp_rpid" 2>/dev/null; then
+                wait "$_wp_rpid" 2>/dev/null || true
+                _wp_rc=1
+                if [ -f "${_wp_workdir}/rc/${_wp_rid}" ]; then
+                    read -r _wp_rc <"${_wp_workdir}/rc/${_wp_rid}" 2>/dev/null || _wp_rc=1
+                fi
+                if [ -s "${_wp_workdir}/logs/${_wp_rid}.log" ]; then
+                    cat "${_wp_workdir}/logs/${_wp_rid}.log"
+                fi
+                _wp_done_ids="${_wp_done_ids} ${_wp_rid}"
+                if [ "$_wp_rc" -ne 0 ]; then
+                    _wp_failed=1
+                fi
+            else
+                _wp_new_map="${_wp_new_map:+${_wp_new_map} }${_wp_pair}"
+                _wp_new_count=$((_wp_new_count + 1))
+            fi
+        done
+        _wp_active_map="$_wp_new_map"
+        _wp_active_count="$_wp_new_count"
+    }
+
+    trap '_wp_interrupted=1; _wp_failed=1; _wp_kill_active' INT TERM
+
+    _wp_queue_file="${_wp_workdir}/queue"
+    cp -f "$_wp_units" "$_wp_queue_file"
+
+    while IFS='	' read -r _wp_id _wp_pkg _wp_ver _wp_url _wp_splits; do
+        [ -n "$_wp_id" ] || continue
+        if [ "$_wp_failed" -ne 0 ] || [ "$_wp_interrupted" -ne 0 ]; then
+            break
+        fi
+        while [ "$_wp_active_count" -ge "$_wp_jobs" ]; do
+            _wp_reap_done
+            if [ "$_wp_failed" -ne 0 ] || [ "$_wp_interrupted" -ne 0 ]; then
+                break
+            fi
+            if [ "$_wp_active_count" -ge "$_wp_jobs" ]; then
+                sleep 0.05 2>/dev/null || sleep 1
+            fi
+        done
+        if [ "$_wp_failed" -ne 0 ] || [ "$_wp_interrupted" -ne 0 ]; then
+            break
+        fi
+
+        (
+            _wp_sub_rc=0
+            UNY_QUIET="${UNY_QUIET:-0}" uny_worker_install_unit "$_wp_pkg" "$_wp_ver" "$_wp_url" "$_wp_splits" \
+                >"${_wp_workdir}/logs/${_wp_id}.log" 2>&1 || _wp_sub_rc=$?
+            printf '%s\n' "$_wp_sub_rc" >"${_wp_workdir}/rc/${_wp_id}"
+            exit "$_wp_sub_rc"
+        ) &
+        _wp_child_pid=$!
+        _wp_active_map="${_wp_active_map:+${_wp_active_map} }${_wp_id}:${_wp_child_pid}"
+        _wp_active_count=$((_wp_active_count + 1))
+    done <"$_wp_queue_file"
+
+    while [ "$_wp_active_count" -gt 0 ]; do
+        _wp_reap_done
+        if [ "$_wp_active_count" -gt 0 ]; then
+            sleep 0.05 2>/dev/null || sleep 1
+        fi
+    done
+
+    trap - INT TERM
+
+    [ "$_wp_failed" -eq 0 ] && [ "$_wp_interrupted" -eq 0 ]
+}
+
+# Phase 3 sequential hook runner over <order_file> (<pkg>\t<ver> in bottom-up topo order).
+uny_run_phase3_hooks() {
+    _p3_order="$1"
+    [ -s "$_p3_order" ] || return 0
+    while IFS='	' read -r _p3_pkg _p3_ver; do
+        [ -n "$_p3_pkg" ] && [ -n "$_p3_ver" ] || continue
+        uny_repair_dep_links "$_p3_pkg" "$_p3_ver"
+        uny_run_pkg_hook "$_p3_pkg" "$_p3_ver" "pre-install" || return 1
+        uny_sync_configs "$_p3_pkg" "$_p3_ver" || return 1
+        uny_run_pkg_hook "$_p3_pkg" "$_p3_ver" "post-install" || return 1
+    done <"$_p3_order"
+    return 0
 }
 
 uny_install_rootfs() {

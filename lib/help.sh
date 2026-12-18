@@ -2,10 +2,11 @@
 
 print_help_unyp() {
     cat <<'EOF'
-Usage: unyp [-v|--verbose] <command> [args...]
+Usage: unyp [-v|--verbose] [-j|--jobs <N>] <command> [args...]
 
 Options:
   -v, --verbose               Show all dependencies (including already installed)
+  -j, --jobs <N>              Parallel download/extract workers (default: min(nproc, 4); overrides UNY_JOBS)
 
 Commands:
   install, i <spec...>        Download and install packages

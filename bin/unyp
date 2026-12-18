@@ -15,65 +15,165 @@ unypkg_install_dir="$(
 . "$unypkg_install_dir"/lib/install.sh
 
 install_packages() {
-    for pkgopt in "$@"; do
-        case "$pkgopt" in
+    _ip_jobs="${UNY_JOBS_CLI:-${UNY_JOBS:-}}"
+    _ip_jobs="$(uny_validate_jobs "$_ip_jobs")"
+    _ip_specs=""
+    _ip_skip_next="no"
+    for _ip_arg in "$@"; do
+        if [ "$_ip_skip_next" = "yes" ]; then
+            _ip_jobs="$(uny_validate_jobs "$_ip_arg")"
+            _ip_skip_next="no"
+            continue
+        fi
+        case "$_ip_arg" in
             -v | --verbose)
                 UNY_VERBOSE=1
                 export UNY_VERBOSE
-                continue
+                ;;
+            -j | --jobs)
+                _ip_skip_next="yes"
+                ;;
+            -j[0-9]*)
+                _ip_jobs="$(uny_validate_jobs "${_ip_arg#-j}")"
+                ;;
+            --jobs=*)
+                _ip_jobs="$(uny_validate_jobs "${_ip_arg#--jobs=}")"
+                ;;
+            *)
+                _ip_specs="${_ip_specs}${_ip_arg}
+"
                 ;;
         esac
+    done
+
+    _ip_workdir="$(mktemp -d /tmp/.uny_tx.XXXXXX)" || exit 1
+    _ip_roots=""
+    _ip_extra_splits="${_ip_workdir}/extra_splits"
+    _ip_raw_plan="${_ip_workdir}/raw_plan"
+    _ip_filtered_plan="${_ip_workdir}/filtered_plan"
+    _ip_units="${_ip_workdir}/units"
+    _ip_order="${_ip_workdir}/order"
+    _ip_legacy_specs="${_ip_workdir}/legacy_specs"
+    : >"$_ip_extra_splits"
+    : >"$_ip_raw_plan"
+    : >"$_ip_filtered_plan"
+    : >"$_ip_units"
+    : >"$_ip_order"
+    : >"$_ip_legacy_specs"
+
+    _idx_for_plan="$(uny_active_index_file 2>/dev/null || true)"
+    _ip_specs_file="${_ip_workdir}/specs"
+    printf '%s' "$_ip_specs" >"$_ip_specs_file"
+
+    # Phase 1: Resolve & Group (Sequential)
+    while IFS= read -r pkgopt; do
+        [ -n "$pkgopt" ] || continue
         parse_pkg_options
         case "$pkg" in
             trunk | sapling | seedling)
-                uny_install_rootfs || exit 1
+                uny_install_rootfs || {
+                    rm -rf "$_ip_workdir"
+                    exit 1
+                }
                 continue
                 ;;
         esac
-        get_pkg_release_version_and_download_url || exit 1
+        get_pkg_release_version_and_download_url || {
+            rm -rf "$_ip_workdir"
+            exit 1
+        }
 
-        _idx_for_plan="$(uny_active_index_file 2>/dev/null || true)"
-        _used_split_plan="no"
         if [ "${pkg_source_layout:-legacy}" = "fruits" ] && [ -z "${pkg_subpath:-}" ] && [ "${want_deps:-yes}" = "yes" ] && [ -n "$_idx_for_plan" ] && [ -s "$_idx_for_plan" ]; then
-            _plan_file="/tmp/.uny_plan_$$"
-            if uny_resolve_split_closure "$_idx_for_plan" "${pkg}/${pkgver}:${want_split:-run}" >"$_plan_file" 2>/dev/null && [ -s "$_plan_file" ]; then
-                _used_split_plan="yes"
-                while IFS='	' read -r _p_pkg _p_ver _p_split _p_url; do
-                    [ -n "$_p_pkg" ] || continue
-                    extract_split_fruit "$_p_pkg" "$_p_ver" "$_p_split" "$_p_url" || {
-                        rm -f "$_plan_file"
-                        exit 1
-                    }
-                done <"$_plan_file"
-                rm -f "$_plan_file"
-
-                if [ "${want_dev:-no}" = "yes" ] && fetch_cached_fruit "${pkg}-dev-${pkgver}.tar.zst"; then
-                    extract_split_fruit "$pkg" "$pkgver" "dev" "$download_url" || exit 1
+            _ip_root_sp="${want_split:-run}"
+            _ip_roots="${_ip_roots:+${_ip_roots} }${pkg}/${pkgver}:${_ip_root_sp}"
+            for _opt_sp in dev doc src; do
+                eval "_want_opt=\"\${want_${_opt_sp}:-no}\""
+                if [ "$_want_opt" = "yes" ]; then
+                    if uny_index_has_split "$_idx_for_plan" "$pkg" "$pkgver" "$_opt_sp"; then
+                        printf '%s\t%s\t%s\t%s\n' "$pkg" "$pkgver" "$_opt_sp" "$download_url" >>"$_ip_extra_splits"
+                    elif [ -s /uny/cache/stored-fruits.idx ] && uny_index_has_split /uny/cache/stored-fruits.idx "$pkg" "$pkgver" "$_opt_sp"; then
+                        printf '%s\t%s\t%s\t%s\n' "$pkg" "$pkgver" "$_opt_sp" "$download_url" >>"$_ip_extra_splits"
+                    fi
                 fi
-                if [ "${want_doc:-no}" = "yes" ] && fetch_cached_fruit "${pkg}-doc-${pkgver}.tar.zst"; then
-                    extract_split_fruit "$pkg" "$pkgver" "doc" "$download_url" || exit 1
-                fi
-                if [ "${want_src:-no}" = "yes" ] && fetch_cached_fruit "${pkg}-src-${pkgver}.tar.zst"; then
-                    extract_split_fruit "$pkg" "$pkgver" "src" "$download_url" || exit 1
-                fi
-            else
-                rm -f "$_plan_file"
-            fi
+            done
+        else
+            printf '%s\n' "$pkgopt" >>"$_ip_legacy_specs"
         fi
+    done <"$_ip_specs_file"
 
-        if [ "$_used_split_plan" = "no" ]; then
+    if [ -n "$_ip_roots" ]; then
+        # shellcheck disable=SC2086
+        if ! uny_resolve_split_closure "$_idx_for_plan" $_ip_roots >"$_ip_raw_plan" 2>/dev/null || [ ! -s "$_ip_raw_plan" ]; then
+            # Fall back to legacy path for unindexed specs
+            : >"$_ip_raw_plan"
+            while IFS= read -r pkgopt; do
+                [ -n "$pkgopt" ] || continue
+                parse_pkg_options
+                case "$pkg" in
+                    trunk | sapling | seedling) continue ;;
+                esac
+                printf '%s\n' "$pkgopt" >>"$_ip_legacy_specs"
+            done <"$_ip_specs_file"
+        fi
+    fi
+
+    if [ -s "$_ip_extra_splits" ]; then
+        cat "$_ip_extra_splits" >>"$_ip_raw_plan"
+    fi
+
+    # Filter out already-installed splits while building Phase 2 units
+    if [ -s "$_ip_raw_plan" ]; then
+        while IFS='	' read -r _p_pkg _p_ver _p_split _p_url; do
+            [ -n "$_p_pkg" ] || continue
+            if uny_split_is_installed "$_p_pkg" "$_p_ver" "$_p_split"; then
+                if [ "${UNY_VERBOSE:-0}" = "1" ]; then
+                    printf '%s%s/%s:%s: Already installed\n' "${UNY_INDENT:-}" "$_p_pkg" "$_p_ver" "$_p_split"
+                fi
+                continue
+            fi
+            printf '%s\t%s\t%s\t%s\n' "$_p_pkg" "$_p_ver" "$_p_split" "$_p_url" >>"$_ip_filtered_plan"
+        done <"$_ip_raw_plan"
+
+        if [ -s "$_ip_filtered_plan" ]; then
+            uny_group_and_topo_plan "$_idx_for_plan" "$_ip_filtered_plan" "$_ip_units" "$_ip_order"
+        fi
+    fi
+
+    # Phase 2: Parallel Fetch, Verify & Extract (bounded POSIX sh worker pool)
+    if [ -s "$_ip_units" ]; then
+        if ! uny_run_worker_pool "$_ip_jobs" "$_ip_workdir" "$_ip_units"; then
+            echo "ERROR: Parallel package installation failed; aborting before activation and hooks." >&2
+            rm -rf "$_ip_workdir"
+            exit 1
+        fi
+    fi
+
+    # Handle legacy / subpath / nodep specs sequentially (still before Phase 3 hooks)
+    if [ -s "$_ip_legacy_specs" ]; then
+        while IFS= read -r pkgopt; do
+            [ -n "$pkgopt" ] || continue
+            parse_pkg_options
+            get_pkg_release_version_and_download_url || {
+                rm -rf "$_ip_workdir"
+                exit 1
+            }
+
             if [ "${pkg_source_layout:-legacy}" = "fruits" ] && [ "${want_split:-run}" != "run" ]; then
-                extract_split_fruit "$pkg" "$pkgver" "$want_split" "$download_url" "${pkg_subpath:-}" || exit 1
+                extract_split_fruit "$pkg" "$pkgver" "$want_split" "$download_url" "${pkg_subpath:-}" || {
+                    rm -rf "$_ip_workdir"
+                    exit 1
+                }
             else
-                download_and_install || exit 1
+                download_and_install || {
+                    rm -rf "$_ip_workdir"
+                    exit 1
+                }
                 if [ "${pkg_source_layout:-legacy}" = "fruits" ] && [ -z "${pkg_subpath:-}" ]; then
                     uny_record_installed_split "$pkg" "$pkgver" "run"
                 fi
             fi
-        fi
 
-        _rdep_file=""
-        if [ "$_used_split_plan" = "no" ]; then
+            _rdep_file=""
             if [ -s "/uny/pkg/${pkg}/${pkgver}/meta/rdep.${want_split:-run}" ]; then
                 _rdep_file="/uny/pkg/${pkg}/${pkgver}/meta/rdep.${want_split:-run}"
             elif [ -s "/uny/pkg/${pkg}/${pkgver}/meta/rdep" ]; then
@@ -81,89 +181,46 @@ install_packages() {
             elif [ -s "/uny/pkg/${pkg}/${pkgver}/.uny/rdep" ]; then
                 _rdep_file="/uny/pkg/${pkg}/${pkgver}/.uny/rdep"
             fi
-        fi
 
-        if [ -n "$_rdep_file" ] && [ "${want_deps:-yes}" = "yes" ]; then
-            _has_missing_dep="no"
-            while IFS= read -r _dep; do
-                [ -z "$_dep" ] && continue
-                _dep="${_dep#unypkg/}"
-                _dep_base="${_dep%:*}"
-                _dep_pkg="${_dep_base%%/*}"
-                if [ ! -d "/uny/pkg/$_dep_base" ]; then
-                    _has_missing_dep="yes"
-                    break
-                fi
-            done <"$_rdep_file"
-
-            if [ "${UNY_VERBOSE:-0}" = "1" ] || [ "$_has_missing_dep" = "yes" ]; then
-                _tty_single="no"
-                if [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
-                    _tty_single="yes"
-                elif [ "${UNY_QUIET:-0}" != "1" ]; then
-                    printf '%s  Installing dependencies...\n' "${UNY_INDENT:-}"
-                fi
-
+            if [ -n "$_rdep_file" ] && [ "${want_deps:-yes}" = "yes" ]; then
                 while IFS= read -r _dep; do
                     [ -z "$_dep" ] && continue
                     _dep="${_dep#unypkg/}"
                     _dep_base="${_dep%:*}"
-                    _dep_pkg="${_dep_base%%/*}"
                     if [ ! -d "/uny/pkg/$_dep_base" ]; then
-                        _dep_rel="$(printf '%s' "$_dep" | tr '/' '-')"
-                        if [ "$_tty_single" = "yes" ]; then
-                            printf '\r\033[K%s: Installed, Installing dependencies... (%s)' "${pkg_release}" "$_dep_rel"
-                            UNY_QUIET=1 UNY_DEP_RESOLVE=1 "$0" install "$_dep" || exit 1
-                        else
-                            UNY_DEP_RESOLVE=1 UNY_INDENT="${UNY_INDENT:-}    " "$0" install "$_dep" || exit 1
-                        fi
+                        UNY_DEP_RESOLVE=1 UNY_INDENT="${UNY_INDENT:-}    " "$0" install "$_dep" || {
+                            rm -rf "$_ip_workdir"
+                            exit 1
+                        }
                     elif [ "${UNY_VERBOSE:-0}" = "1" ]; then
                         _dep_rel="$(printf '%s' "$_dep" | tr '/' '-')"
                         printf '%s    %s: Already installed\n' "${UNY_INDENT:-}" "$_dep_rel"
                     fi
                 done <"$_rdep_file"
-
-                if [ "$_tty_single" = "yes" ]; then
-                    printf '\r\033[K%s: Installed\n' "${pkg_release}"
-                fi
-            elif [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
-                printf '\n'
             fi
+            printf '%s\t%s\n' "$pkg" "$pkgver" >>"$_ip_order"
+        done <"$_ip_legacy_specs"
+    fi
 
-            for _dep_link in "/uny/pkg/${pkg}/${pkgver}/dep"/*; do
-                [ -L "$_dep_link" ] && [ ! -e "$_dep_link" ] || continue
-                _orig_target="$(readlink "$_dep_link" 2>/dev/null || true)"
-                case "$_orig_target" in
-                    /uny/pkg/*/*)
-                        _link_rel="${_orig_target#/uny/pkg/}"
-                        _dep_pkg="${_link_rel%%/*}"
-                        _actual_dep_dir="$(uny_latest_pkg_dir "$_dep_pkg" 2>/dev/null || true)"
-                        if [ -n "$_actual_dep_dir" ]; then
-                            _rel_lib="${_link_rel#*/}"
-                            _soname_lib="lib/$(basename "$_dep_link")"
-                            if [ -e "${_actual_dep_dir}/${_rel_lib}" ]; then
-                                rm -f "$_dep_link"
-                                ln -s "${_actual_dep_dir}/${_rel_lib}" "$_dep_link"
-                            elif [ -e "${_actual_dep_dir}/${_soname_lib}" ]; then
-                                rm -f "$_dep_link"
-                                ln -s "${_actual_dep_dir}/${_soname_lib}" "$_dep_link"
-                            fi
-                        fi
-                        ;;
-                esac
-            done
-        elif [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
-            printf '\n'
+    # Phase 3: Defer hooks to system_install_packages if requested, else run now in bottom-up topo order
+    if [ -n "${UNY_POST_HOOKS_FILE:-}" ]; then
+        [ -s "$_ip_order" ] && cat "$_ip_order" >>"$UNY_POST_HOOKS_FILE"
+    elif [ -s "$_ip_order" ]; then
+        if ! uny_run_phase3_hooks "$_ip_order"; then
+            rm -rf "$_ip_workdir"
+            exit 1
         fi
+    fi
 
-        uny_run_pkg_hook "$pkg" "$pkgver" "pre-install"
-        uny_sync_configs "$pkg" "$pkgver"
-        uny_run_pkg_hook "$pkg" "$pkgver" "post-install"
-    done
+    rm -rf "$_ip_workdir"
 }
 
 system_install_packages() {
-    install_packages "$@"
+    _sip_hooks_file="$(mktemp /tmp/.uny_hooks.XXXXXX)" || exit 1
+    UNY_POST_HOOKS_FILE="$_sip_hooks_file" install_packages "$@" || {
+        rm -f "$_sip_hooks_file"
+        exit 1
+    }
     _nux_link="$(uny_nux_path)"
     if [ -L "$_nux_link" ]; then
         _current_gen="$(basename "$(readlink "$_nux_link")")"
@@ -176,16 +233,39 @@ system_install_packages() {
     fi
 
     mkdir -p /uny/ver
+    _sip_skip_next="no"
     for pkgopt in "$@"; do
+        if [ "$_sip_skip_next" = "yes" ]; then
+            _sip_skip_next="no"
+            continue
+        fi
         case "$pkgopt" in
-            -v | --verbose) continue ;;
+            -v | --verbose | -j[0-9]* | --jobs=*) continue ;;
+            -j | --jobs)
+                _sip_skip_next="yes"
+                continue
+                ;;
         esac
         parse_pkg_options
+        case "$pkg" in
+            trunk | sapling | seedling) continue ;;
+        esac
         if ! grep -q "^+ unypkg/${pkg}\$" /uny/ver/local 2>/dev/null; then
             echo "+ unypkg/${pkg}" >>/uny/ver/local
         fi
     done
-    uny_materialize_generation "$_next_gen"
+    # Phase 3: Activate generation atomically, then run post-install hooks in bottom-up topo order
+    uny_materialize_generation "$_next_gen" || {
+        rm -f "$_sip_hooks_file"
+        exit 1
+    }
+    if [ -s "$_sip_hooks_file" ]; then
+        uny_run_phase3_hooks "$_sip_hooks_file" || {
+            rm -f "$_sip_hooks_file"
+            exit 1
+        }
+    fi
+    rm -f "$_sip_hooks_file"
 }
 
 unyp_sync() {
@@ -683,13 +763,27 @@ unyp_verify() {
                 echo "MISSING INTERP in $_elf: $_interp"
                 _missing_interps=$((_missing_interps + 1))
             fi
-            _rpath="$(readelf -d "$_elf" 2>/dev/null | grep -E '\((RPATH|RUNPATH)\)' || true)"
-            case "$_rpath" in
-                */uny/build/* | *[!O]RIGIN*)
-                    echo "BAD RPATH in $_elf: $_rpath"
-                    _bad_rpaths=$((_bad_rpaths + 1))
-                    ;;
-            esac
+            _rpath="$(readelf -d "$_elf" 2>/dev/null | awk '
+                /\((RPATH|RUNPATH)\)/ {
+                    raw = $0
+                    if (match(raw, /\[[^]]*\]/)) {
+                        val = substr(raw, RSTART + 1, RLENGTH - 2)
+                        n = split(val, parts, ":")
+                        for (i = 1; i <= n; i++) {
+                            e = parts[i]
+                            if (e == "") continue
+                            if (e ~ /\/uny\/pkg\// || e ~ /\/uny\/build\// || e ~ /\/uny\/sources\// || e !~ /^\$ORIGIN($|\/)/) {
+                                print raw
+                                break
+                            }
+                        }
+                    }
+                }
+            ' || true)"
+            if [ -n "$_rpath" ]; then
+                echo "BAD RPATH in $_elf: $_rpath"
+                _bad_rpaths=$((_bad_rpaths + 1))
+            fi
         fi
     done <"$_elfs_file"
     rm -f "$_elfs_file"
@@ -762,6 +856,25 @@ while [ $# -gt 0 ]; do
         --allow-downgrade)
             UNY_ALLOW_DOWNGRADE=1
             export UNY_ALLOW_DOWNGRADE
+            shift
+            ;;
+        -j | --jobs)
+            if [ $# -lt 2 ]; then
+                echo "Error: $1 requires a numeric argument." >&2
+                exit 1
+            fi
+            UNY_JOBS_CLI="$2"
+            export UNY_JOBS_CLI
+            shift 2
+            ;;
+        -j[0-9]*)
+            UNY_JOBS_CLI="${1#-j}"
+            export UNY_JOBS_CLI
+            shift
+            ;;
+        --jobs=*)
+            UNY_JOBS_CLI="${1#--jobs=}"
+            export UNY_JOBS_CLI
             shift
             ;;
         *) break ;;

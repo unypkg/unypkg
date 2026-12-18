@@ -213,4 +213,104 @@ jobs:
                     echo "$_vout" | grep -q "missing_interps=1"
                     if unyp verify >/dev/null 2>&1; then echo "ERROR: unyp verify passed with broken PT_INTERP" >&2; exit 1; fi
                     rm -rf /uny/pkg/badinterp
+
+                    # M4.8.1: bad_rpaths check flags leaked /uny/pkg/* RPATH/RUNPATH under BusyBox ash
+                    rm -rf /uny/pkg/badrpath
+                    mkdir -p /uny/pkg/badrpath/1.0-1/bin
+                    cp /bin/busybox /uny/pkg/badrpath/1.0-1/bin/badelf
+                    chmod +x /uny/pkg/badrpath/1.0-1/bin/badelf
+                    patchelf --set-rpath "\$ORIGIN/../dep:/uny/pkg/zlib/1.4-1/lib" /uny/pkg/badrpath/1.0-1/bin/badelf
+                    _vout="$(unyp verify 2>&1 || true)"
+                    echo "$_vout"
+                    echo "$_vout" | grep -q "BAD RPATH in /uny/pkg/badrpath/1.0-1/bin/badelf"
+                    echo "$_vout" | grep -q "bad_rpaths=1"
+                    if unyp verify >/dev/null 2>&1; then echo "ERROR: unyp verify passed with leaked /uny/pkg RPATH" >&2; exit 1; fi
+                    rm -rf /uny/pkg/badrpath
+
+                    # M4.8.2: Parallel 3-phase installer tests under BusyBox ash
+                    rm -rf /tmp/partest /uny/pkg/gcc /uny/pkg/c-app /uny/pkg/cpp-app /uny/pkg/pkga /uny/pkg/pkgb /uny/pkg/pkgc /uny/pkg/pkgok /uny/pkg/pkgbad /uny/cache/pkg/* /uny/ver/fresh-fruits.idx.ts
+                    mkdir -p /tmp/partest/srv/dl /tmp/partest/stage
+
+                    # Test 1: Multi-split same-package concurrency (-j 4)
+                    cp -a /tmp/splittest/srv/dl/* /tmp/partest/srv/dl/
+                    sed "s|18090|18091|g" /tmp/splittest/srv/fresh-fruits.idx >/tmp/partest/srv/fresh-fruits.idx
+                    cp /tmp/partest/srv/fresh-fruits.idx /tmp/partest/srv/fruits.idx
+                    rsign sign /tmp/partest/srv/fresh-fruits.idx -s /tmp/sigtest/cur.key -x /tmp/partest/srv/fresh-fruits.idx.minisig -t "channel=rolling ts=5000"
+                    httpd -p 18091 -h /tmp/partest/srv
+                    export UNY_INDEX_BASE_URL=http://127.0.0.1:18091
+                    unyp update
+
+                    unyp si -j 4 c-app cpp-app gcc
+                    grep -Fxq "lib-gcc" /uny/pkg/gcc/16.2.0-1/meta/splits
+                    grep -Fxq "lib-stdcxx" /uny/pkg/gcc/16.2.0-1/meta/splits
+                    grep -Fxq "run" /uny/pkg/gcc/16.2.0-1/meta/splits
+                    [ -f /uny/pkg/gcc/16.2.0-1/bin/gcc ]
+                    [ -f /uny/pkg/gcc/16.2.0-1/lib/libgcc_s.so.1 ]
+                    [ -f /uny/pkg/gcc/16.2.0-1/lib/libstdc++.so.6 ]
+
+                    # Test 2: Hook deferral & bottom-up topological order (pkga -> pkgb -> pkgc)
+                    mkhookfruit() {
+                      _hf_name="$1"
+                      _hf_ver="$2"
+                      _hf_rdep="$3"
+                      _hf_dir="/tmp/partest/stage/${_hf_name}"
+                      mkdir -p "$_hf_dir/bin" "$_hf_dir/meta"
+                      printf "#!/bin/sh\necho %s\n" "$_hf_name" >"$_hf_dir/bin/$_hf_name"
+                      chmod +x "$_hf_dir/bin/$_hf_name"
+                      printf "%s\n" "$_hf_rdep" >"$_hf_dir/meta/rdep.run"
+                      cat >"$_hf_dir/meta/post-install.sh" <<EOF
+#!/bin/sh
+set -e
+[ -d /uny/pkg/pkga/1.0-1 ] && [ -d /uny/pkg/pkgb/1.0-1 ] && [ -d /uny/pkg/pkgc/1.0-1 ] || { echo "MISSING_BEFORE_HOOK:${_hf_name}" >>/tmp/partest/hooks.log; exit 1; }
+echo "${_hf_name}" >>/tmp/partest/hooks.log
+EOF
+                      chmod +x "$_hf_dir/meta/post-install.sh"
+                      tar --zstd -cpf "/tmp/partest/srv/dl/${_hf_name}-${_hf_ver}.tar.zst" -C "$_hf_dir" .
+                    }
+                    mkhookfruit pkga 1.0-1 "pkgb/1.0-1:run"
+                    mkhookfruit pkgb 1.0-1 "pkgc/1.0-1:run"
+                    mkhookfruit pkgc 1.0-1 ""
+                    mkhookfruit pkgok 1.0-1 ""
+                    mkhookfruit pkgbad 1.0-1 ""
+                    (
+                      cd /tmp/partest/srv/dl
+                      sha256sum pkgok-1.0-1.tar.zst >pkgok-1.0-1.sha256
+                      printf "0000000000000000000000000000000000000000000000000000000000000000  pkgbad-1.0-1.tar.zst\n" >pkgbad-1.0-1.sha256
+                    )
+                    printf "%s\n" \
+                      "P:pkga" "V:1.0-1" "U:http://127.0.0.1:18091/dl" "A:run" "D:pkgb/1.0-1" "R:run=pkgb/1.0-1:run" "" \
+                      "P:pkgb" "V:1.0-1" "U:http://127.0.0.1:18091/dl" "A:run" "D:pkgc/1.0-1" "R:run=pkgc/1.0-1:run" "" \
+                      "P:pkgc" "V:1.0-1" "U:http://127.0.0.1:18091/dl" "A:run" "R:run=-" "" \
+                      "P:pkgok" "V:1.0-1" "U:http://127.0.0.1:18091/dl" "A:run" "R:run=-" "" \
+                      "P:pkgbad" "V:1.0-1" "U:http://127.0.0.1:18091/dl" "A:run" "R:run=-" \
+                      >/tmp/partest/srv/fresh-fruits.idx
+                    cp /tmp/partest/srv/fresh-fruits.idx /tmp/partest/srv/fruits.idx
+                    rsign sign /tmp/partest/srv/fresh-fruits.idx -s /tmp/sigtest/cur.key -x /tmp/partest/srv/fresh-fruits.idx.minisig -t "channel=rolling ts=5100"
+                    unyp update
+
+                    rm -f /tmp/partest/hooks.log
+                    unyp -j 4 si pkga
+                    cat /tmp/partest/hooks.log
+                    _order="$(tr "\n" "," </tmp/partest/hooks.log)"
+                    [ "$_order" = "pkgc,pkgb,pkga," ] || { echo "ERROR: wrong hook order: $_order" >&2; exit 1; }
+
+                    # Test 3: Mid-transaction failure atomicity (bad sha256)
+                    _prev_gen="$(readlink /uny/nux)"
+                    rm -rf /uny/pkg/pkgok /uny/pkg/pkgbad /uny/cache/pkg/pkgok-* /uny/cache/pkg/pkgbad-* /tmp/partest/hooks.log
+                    if unyp -j 4 si pkgok pkgbad 2>/tmp/partest/fail.log; then
+                      echo "ERROR: transaction with bad sha256 unexpectedly succeeded" >&2
+                      exit 1
+                    fi
+                    cat /tmp/partest/fail.log
+                    [ "$(readlink /uny/nux)" = "$_prev_gen" ] || { echo "ERROR: /uny/nux changed after failed tx" >&2; exit 1; }
+                    [ ! -e /tmp/partest/hooks.log ] || { echo "ERROR: hooks ran after failed tx" >&2; exit 1; }
+
+                    # Test 4: Sequential parity (-j 1 and UNY_JOBS=1)
+                    rm -rf /uny/pkg/pkga /uny/pkg/pkgb /uny/pkg/pkgc /tmp/partest/hooks.log
+                    unyp i -j 1 pkga
+                    [ "$(tr "\n" "," </tmp/partest/hooks.log)" = "pkgc,pkgb,pkga," ]
+                    rm -rf /uny/pkg/pkga /uny/pkg/pkgb /uny/pkg/pkgc /tmp/partest/hooks.log
+                    UNY_JOBS=1 unyp i pkga
+                    [ "$(tr "\n" "," </tmp/partest/hooks.log)" = "pkgc,pkgb,pkga," ]
+                    rm -rf /tmp/partest /uny/pkg/pkga /uny/pkg/pkgb /uny/pkg/pkgc /uny/pkg/pkgok /uny/pkg/pkgbad
                   '
