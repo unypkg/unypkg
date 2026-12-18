@@ -66,6 +66,8 @@ install_packages() {
     printf '%s' "$_ip_specs" >"$_ip_specs_file"
     _ip_spec_count=0
     _ip_main_label=""
+    _ip_labels_file="${_ip_workdir}/labels"
+    : >"$_ip_labels_file"
 
     # Phase 1: Resolve & Group (Sequential)
     while IFS= read -r pkgopt; do
@@ -85,18 +87,20 @@ install_packages() {
             exit 1
         }
         _ip_spec_count=$((_ip_spec_count + 1))
+        if [ "${want_dev:-no}" = "yes" ] && [ "${want_doc:-no}" != "yes" ] && [ "${want_src:-no}" != "yes" ]; then
+            _ip_this_label="${pkg}-${pkgver}:dev"
+        elif [ "${want_doc:-no}" = "yes" ] && [ "${want_dev:-no}" != "yes" ] && [ "${want_src:-no}" != "yes" ]; then
+            _ip_this_label="${pkg}-${pkgver}:doc"
+        elif [ "${want_src:-no}" = "yes" ] && [ "${want_dev:-no}" != "yes" ] && [ "${want_doc:-no}" != "yes" ]; then
+            _ip_this_label="${pkg}-${pkgver}:src"
+        elif [ "${want_split:-run}" != "run" ]; then
+            _ip_this_label="${pkg}-${pkgver}:${want_split}"
+        else
+            _ip_this_label="${pkg}-${pkgver}"
+        fi
+        printf '%s\n' "$_ip_this_label" >>"$_ip_labels_file"
         if [ "$_ip_spec_count" -eq 1 ]; then
-            if [ "${want_dev:-no}" = "yes" ] && [ "${want_doc:-no}" != "yes" ] && [ "${want_src:-no}" != "yes" ]; then
-                _ip_main_label="${pkg}-${pkgver}:dev"
-            elif [ "${want_doc:-no}" = "yes" ] && [ "${want_dev:-no}" != "yes" ] && [ "${want_src:-no}" != "yes" ]; then
-                _ip_main_label="${pkg}-${pkgver}:doc"
-            elif [ "${want_src:-no}" = "yes" ] && [ "${want_dev:-no}" != "yes" ] && [ "${want_doc:-no}" != "yes" ]; then
-                _ip_main_label="${pkg}-${pkgver}:src"
-            elif [ "${want_split:-run}" != "run" ]; then
-                _ip_main_label="${pkg}-${pkgver}:${want_split}"
-            else
-                _ip_main_label="${pkg}-${pkgver}"
-            fi
+            _ip_main_label="$_ip_this_label"
         else
             _ip_main_label=""
         fi
@@ -164,9 +168,17 @@ install_packages() {
             rm -rf "$_ip_workdir"
             exit 1
         fi
-        if [ -n "$_ip_main_label" ] && [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
-            printf '\r\033[K%s: Installed\n' "$_ip_main_label"
+        if [ -s "$_ip_labels_file" ] && [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
+            while IFS= read -r _ip_done_label; do
+                [ -n "$_ip_done_label" ] || continue
+                printf '\r\033[K%s: Installed\n' "$_ip_done_label"
+            done <"$_ip_labels_file"
         fi
+    elif [ -s "$_ip_labels_file" ] && [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
+        while IFS= read -r _ip_done_label; do
+            [ -n "$_ip_done_label" ] || continue
+            printf '%s: Already installed\n' "$_ip_done_label"
+        done <"$_ip_labels_file"
     fi
 
     # Handle legacy / subpath / nodep specs sequentially (still before Phase 3 hooks)

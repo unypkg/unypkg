@@ -473,7 +473,7 @@ uny_run_worker_pool() {
     [ -s "$_wp_units" ] || return 0
 
     _wp_tty_mode="no"
-    if [ -n "$_wp_main_label" ] && [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
+    if [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
         _wp_tty_mode="yes"
     fi
 
@@ -510,17 +510,18 @@ uny_run_worker_pool() {
             fi
         done
         [ -n "$_wp_state_line" ] || return 0
-        case "$_wp_state_line" in
-            "${_wp_main_label}:"*)
-                _wp_new_line="$_wp_state_line"
-                ;;
-            "${_wp_main_label}"*)
-                _wp_new_line="$_wp_state_line"
-                ;;
-            *)
-                _wp_new_line="${_wp_main_label}: Installing dependencies: ${_wp_state_line}"
-                ;;
-        esac
+        if [ -z "$_wp_main_label" ]; then
+            _wp_new_line="$_wp_state_line"
+        else
+            case "$_wp_state_line" in
+                "${_wp_main_label}:"* | "${_wp_main_label}"*)
+                    _wp_new_line="$_wp_state_line"
+                    ;;
+                *)
+                    _wp_new_line="${_wp_main_label}: Installing dependencies: ${_wp_state_line}"
+                    ;;
+            esac
+        fi
         if [ "$_wp_new_line" != "$_wp_last_tty_line" ]; then
             printf '\r\033[K%s' "$_wp_new_line"
             _wp_last_tty_line="$_wp_new_line"
