@@ -258,12 +258,12 @@ jobs:
                       printf "#!/bin/sh\necho %s\n" "$_hf_name" >"$_hf_dir/bin/$_hf_name"
                       chmod +x "$_hf_dir/bin/$_hf_name"
                       printf "%s\n" "$_hf_rdep" >"$_hf_dir/meta/rdep.run"
-                      cat >"$_hf_dir/meta/post-install.sh" <<EOF
-#!/bin/sh
-set -e
-[ -d /uny/pkg/pkga/1.0-1 ] && [ -d /uny/pkg/pkgb/1.0-1 ] && [ -d /uny/pkg/pkgc/1.0-1 ] || { echo "MISSING_BEFORE_HOOK:${_hf_name}" >>/tmp/partest/hooks.log; exit 1; }
-echo "${_hf_name}" >>/tmp/partest/hooks.log
-EOF
+                      printf "%s\n" \
+                        "#!/bin/sh" \
+                        "set -e" \
+                        "[ -d /uny/pkg/pkga/1.0-1 ] && [ -d /uny/pkg/pkgb/1.0-1 ] && [ -d /uny/pkg/pkgc/1.0-1 ] || { echo \"MISSING_BEFORE_HOOK:${_hf_name}\" >>/tmp/partest/hooks.log; exit 1; }" \
+                        "echo \"${_hf_name}\" >>/tmp/partest/hooks.log" \
+                        >"$_hf_dir/meta/post-install.sh"
                       chmod +x "$_hf_dir/meta/post-install.sh"
                       tar --zstd -cpf "/tmp/partest/srv/dl/${_hf_name}-${_hf_ver}.tar.zst" -C "$_hf_dir" .
                     }
