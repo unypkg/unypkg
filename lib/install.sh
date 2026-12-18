@@ -118,9 +118,26 @@ extract_fruit_archive() {
     _efa_dest="$2"
     _efa_subpath="${3:-}"
 
+    if [ -n "${UNY_STATE_FILE:-}" ]; then
+        printf '%s: Downloading...\n' "${_dl_prefix:-${pkg}-${pkgver}}" >"$UNY_STATE_FILE"
+    elif [ "${UNY_QUIET:-0}" != "1" ] && [ -t 1 ] && [ -n "${_dl_prefix:-}" ]; then
+        if [ -n "${UNY_TTY_MAIN_LABEL:-}" ] && [ "$_dl_prefix" != "$UNY_TTY_MAIN_LABEL" ]; then
+            printf '\r\033[K%s: Installing dependencies: %s: Downloading...' "$UNY_TTY_MAIN_LABEL" "$_dl_prefix"
+        else
+            printf '\r\033[K%s: Downloading...' "$_dl_prefix"
+        fi
+    fi
     fetch_cached_fruit "$_efa_asset" || return 1
     verify_cached_fruit "$_efa_asset" || return 1
-    [ "${UNY_QUIET:-0}" != "1" ] && [ -t 1 ] && [ -n "${_dl_prefix:-}" ] && printf '\r\033[K%s: Installing...' "$_dl_prefix"
+    if [ -n "${UNY_STATE_FILE:-}" ]; then
+        printf '%s: Installing...\n' "${_dl_prefix:-${pkg}-${pkgver}}" >"$UNY_STATE_FILE"
+    elif [ "${UNY_QUIET:-0}" != "1" ] && [ -t 1 ] && [ -n "${_dl_prefix:-}" ]; then
+        if [ -n "${UNY_TTY_MAIN_LABEL:-}" ] && [ "$_dl_prefix" != "$UNY_TTY_MAIN_LABEL" ]; then
+            printf '\r\033[K%s: Installing dependencies: %s: Installing...' "$UNY_TTY_MAIN_LABEL" "$_dl_prefix"
+        else
+            printf '\r\033[K%s: Installing...' "$_dl_prefix"
+        fi
+    fi
 
     mkdir -p "$_efa_dest"
     if [ -z "$_efa_subpath" ]; then
@@ -451,24 +468,64 @@ uny_run_worker_pool() {
     _wp_jobs="$1"
     _wp_workdir="$2"
     _wp_units="$3"
+    _wp_main_label="${4:-}"
 
     [ -s "$_wp_units" ] || return 0
+
+    _wp_tty_mode="no"
+    if [ -n "$_wp_main_label" ] && [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
+        _wp_tty_mode="yes"
+    fi
 
     if [ "$_wp_jobs" -le 1 ]; then
         while IFS='	' read -r _wp_id _wp_pkg _wp_ver _wp_url _wp_splits; do
             [ -n "$_wp_id" ] || continue
-            uny_worker_install_unit "$_wp_pkg" "$_wp_ver" "$_wp_url" "$_wp_splits" || return 1
+            if [ "$_wp_tty_mode" = "yes" ]; then
+                UNY_TTY_MAIN_LABEL="$_wp_main_label" uny_worker_install_unit "$_wp_pkg" "$_wp_ver" "$_wp_url" "$_wp_splits" || return 1
+            else
+                uny_worker_install_unit "$_wp_pkg" "$_wp_ver" "$_wp_url" "$_wp_splits" || return 1
+            fi
         done <"$_wp_units"
         return 0
     fi
 
-    mkdir -p "${_wp_workdir}/logs" "${_wp_workdir}/rc"
+    mkdir -p "${_wp_workdir}/logs" "${_wp_workdir}/rc" "${_wp_workdir}/state"
 
     _wp_active_map=""
     _wp_active_count=0
     _wp_failed=0
     _wp_interrupted=0
     _wp_done_ids=""
+    _wp_last_tty_line=""
+
+    _wp_render_tty() {
+        [ "$_wp_tty_mode" = "yes" ] || return 0
+        _wp_state_line=""
+        # Prefer showing an active dependency state or the main package state
+        for _wp_pair in $_wp_active_map; do
+            _wp_sid="${_wp_pair%%:*}"
+            if [ -s "${_wp_workdir}/state/${_wp_sid}" ]; then
+                read -r _wp_state_line <"${_wp_workdir}/state/${_wp_sid}" 2>/dev/null || _wp_state_line=""
+                [ -n "$_wp_state_line" ] && break
+            fi
+        done
+        [ -n "$_wp_state_line" ] || return 0
+        case "$_wp_state_line" in
+            "${_wp_main_label}:"*)
+                _wp_new_line="$_wp_state_line"
+                ;;
+            "${_wp_main_label}"*)
+                _wp_new_line="$_wp_state_line"
+                ;;
+            *)
+                _wp_new_line="${_wp_main_label}: Installing dependencies: ${_wp_state_line}"
+                ;;
+        esac
+        if [ "$_wp_new_line" != "$_wp_last_tty_line" ]; then
+            printf '\r\033[K%s' "$_wp_new_line"
+            _wp_last_tty_line="$_wp_new_line"
+        fi
+    }
 
     _wp_kill_active() {
         for _wp_pair in $_wp_active_map; do
@@ -493,13 +550,19 @@ uny_run_worker_pool() {
                 if [ -f "${_wp_workdir}/rc/${_wp_rid}" ]; then
                     read -r _wp_rc <"${_wp_workdir}/rc/${_wp_rid}" 2>/dev/null || _wp_rc=1
                 fi
-                if [ -s "${_wp_workdir}/logs/${_wp_rid}.log" ]; then
+                if [ "$_wp_rc" -ne 0 ]; then
+                    if [ "$_wp_tty_mode" = "yes" ] && [ -n "$_wp_last_tty_line" ]; then
+                        printf '\n'
+                        _wp_last_tty_line=""
+                    fi
+                    if [ -s "${_wp_workdir}/logs/${_wp_rid}.log" ]; then
+                        cat "${_wp_workdir}/logs/${_wp_rid}.log"
+                    fi
+                    _wp_failed=1
+                elif [ "$_wp_tty_mode" != "yes" ] && [ -s "${_wp_workdir}/logs/${_wp_rid}.log" ]; then
                     cat "${_wp_workdir}/logs/${_wp_rid}.log"
                 fi
                 _wp_done_ids="${_wp_done_ids} ${_wp_rid}"
-                if [ "$_wp_rc" -ne 0 ]; then
-                    _wp_failed=1
-                fi
             else
                 _wp_new_map="${_wp_new_map:+${_wp_new_map} }${_wp_pair}"
                 _wp_new_count=$((_wp_new_count + 1))
@@ -521,6 +584,7 @@ uny_run_worker_pool() {
         fi
         while [ "$_wp_active_count" -ge "$_wp_jobs" ]; do
             _wp_reap_done
+            _wp_render_tty
             if [ "$_wp_failed" -ne 0 ] || [ "$_wp_interrupted" -ne 0 ]; then
                 break
             fi
@@ -534,7 +598,8 @@ uny_run_worker_pool() {
 
         (
             _wp_sub_rc=0
-            UNY_QUIET="${UNY_QUIET:-0}" uny_worker_install_unit "$_wp_pkg" "$_wp_ver" "$_wp_url" "$_wp_splits" \
+            UNY_STATE_FILE="${_wp_workdir}/state/${_wp_id}" UNY_QUIET="${UNY_QUIET:-0}" \
+                uny_worker_install_unit "$_wp_pkg" "$_wp_ver" "$_wp_url" "$_wp_splits" \
                 >"${_wp_workdir}/logs/${_wp_id}.log" 2>&1 || _wp_sub_rc=$?
             printf '%s\n' "$_wp_sub_rc" >"${_wp_workdir}/rc/${_wp_id}"
             exit "$_wp_sub_rc"
@@ -542,10 +607,12 @@ uny_run_worker_pool() {
         _wp_child_pid=$!
         _wp_active_map="${_wp_active_map:+${_wp_active_map} }${_wp_id}:${_wp_child_pid}"
         _wp_active_count=$((_wp_active_count + 1))
+        _wp_render_tty
     done <"$_wp_queue_file"
 
     while [ "$_wp_active_count" -gt 0 ]; do
         _wp_reap_done
+        _wp_render_tty
         if [ "$_wp_active_count" -gt 0 ]; then
             sleep 0.05 2>/dev/null || sleep 1
         fi

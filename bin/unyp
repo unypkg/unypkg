@@ -64,6 +64,8 @@ install_packages() {
     _idx_for_plan="$(uny_active_index_file 2>/dev/null || true)"
     _ip_specs_file="${_ip_workdir}/specs"
     printf '%s' "$_ip_specs" >"$_ip_specs_file"
+    _ip_spec_count=0
+    _ip_main_label=""
 
     # Phase 1: Resolve & Group (Sequential)
     while IFS= read -r pkgopt; do
@@ -82,6 +84,22 @@ install_packages() {
             rm -rf "$_ip_workdir"
             exit 1
         }
+        _ip_spec_count=$((_ip_spec_count + 1))
+        if [ "$_ip_spec_count" -eq 1 ]; then
+            if [ "${want_dev:-no}" = "yes" ] && [ "${want_doc:-no}" != "yes" ] && [ "${want_src:-no}" != "yes" ]; then
+                _ip_main_label="${pkg}-${pkgver}:dev"
+            elif [ "${want_doc:-no}" = "yes" ] && [ "${want_dev:-no}" != "yes" ] && [ "${want_src:-no}" != "yes" ]; then
+                _ip_main_label="${pkg}-${pkgver}:doc"
+            elif [ "${want_src:-no}" = "yes" ] && [ "${want_dev:-no}" != "yes" ] && [ "${want_doc:-no}" != "yes" ]; then
+                _ip_main_label="${pkg}-${pkgver}:src"
+            elif [ "${want_split:-run}" != "run" ]; then
+                _ip_main_label="${pkg}-${pkgver}:${want_split}"
+            else
+                _ip_main_label="${pkg}-${pkgver}"
+            fi
+        else
+            _ip_main_label=""
+        fi
 
         if [ "${pkg_source_layout:-legacy}" = "fruits" ] && [ -z "${pkg_subpath:-}" ] && [ "${want_deps:-yes}" = "yes" ] && [ -n "$_idx_for_plan" ] && [ -s "$_idx_for_plan" ]; then
             _ip_root_sp="${want_split:-run}"
@@ -141,10 +159,13 @@ install_packages() {
 
     # Phase 2: Parallel Fetch, Verify & Extract (bounded POSIX sh worker pool)
     if [ -s "$_ip_units" ]; then
-        if ! uny_run_worker_pool "$_ip_jobs" "$_ip_workdir" "$_ip_units"; then
+        if ! uny_run_worker_pool "$_ip_jobs" "$_ip_workdir" "$_ip_units" "$_ip_main_label"; then
             echo "ERROR: Parallel package installation failed; aborting before activation and hooks." >&2
             rm -rf "$_ip_workdir"
             exit 1
+        fi
+        if [ -n "$_ip_main_label" ] && [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
+            printf '\r\033[K%s: Installed\n' "$_ip_main_label"
         fi
     fi
 
