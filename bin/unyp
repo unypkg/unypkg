@@ -74,7 +74,7 @@ install_packages() {
         [ -n "$pkgopt" ] || continue
         parse_pkg_options
         case "$pkg" in
-        trunk | sapling | seedling | lug)
+        trunk | sapling | seedling)
             uny_install_rootfs || {
                 rm -rf "$_ip_workdir"
                 exit 1
@@ -132,7 +132,7 @@ install_packages() {
                 [ -n "$pkgopt" ] || continue
                 parse_pkg_options
                 case "$pkg" in
-                trunk | sapling | seedling | lug) continue ;;
+                trunk | sapling | seedling) continue ;;
                 esac
                 printf '%s\n' "$pkgopt" >>"$_ip_legacy_specs"
             done <"$_ip_specs_file"
@@ -281,7 +281,7 @@ system_install_packages() {
         esac
         parse_pkg_options
         case "$pkg" in
-        trunk | sapling | seedling | lug) continue ;;
+        trunk | sapling | seedling) continue ;;
         esac
         if ! grep -q "^+ unypkg/${pkg}\$" /uny/ver/local 2>/dev/null; then
             echo "+ unypkg/${pkg}" >>/uny/ver/local

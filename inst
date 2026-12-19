@@ -107,32 +107,19 @@ ensure_lug_bootstrap() {
         return 0
     fi
     _arch="$(uname -m)"
-    if command -v zstd >/dev/null 2>&1; then
-        _lug_ext="tar.zst"
-    else
-        _lug_ext="tar.gz"
-    fi
-    _lug_url="${UNY_LUG_URL:-https://github.com/unypkg/root/releases/latest/download/lug-${_arch}.${_lug_ext}}"
-    _lug_tmp="/uny/tmp/lug.${_lug_ext}.$$"
+    _lug_url="${UNY_LUG_URL:-https://github.com/unypkg/fruits/releases/download/lug/lug-${_arch}.tar.gz}"
+    _lug_tmp="/uny/tmp/lug.tar.gz.$$"
     mkdir -p /uny/tmp
-    echo "Bootstrapping minimal transport assortment (lug-${_arch}.${_lug_ext})..."
+    echo "Bootstrapping minimal transport assortment (lug-${_arch}.tar.gz)..."
     if ! uny_http_get "$_lug_url" >"$_lug_tmp" || [ ! -s "$_lug_tmp" ]; then
         rm -f "$_lug_tmp"
         echo "ERROR: Failed to download lug bootstrap archive from ${_lug_url}." >&2
         return 1
     fi
-    if [ "$_lug_ext" = "tar.zst" ]; then
-        if ! zstd -dc "$_lug_tmp" | tar -x -C /uny; then
-            rm -f "$_lug_tmp"
-            echo "ERROR: Failed to extract ${_lug_tmp} into /uny." >&2
-            return 1
-        fi
-    else
-        if ! tar -xzf "$_lug_tmp" -C /uny; then
-            rm -f "$_lug_tmp"
-            echo "ERROR: Failed to extract ${_lug_tmp} into /uny." >&2
-            return 1
-        fi
+    if ! tar -xzf "$_lug_tmp" -C /uny; then
+        rm -f "$_lug_tmp"
+        echo "ERROR: Failed to extract ${_lug_tmp} into /uny." >&2
+        return 1
     fi
     rm -f "$_lug_tmp"
     /uny/pkg/unypkg/bin/unyp update
