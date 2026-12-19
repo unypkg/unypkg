@@ -26,23 +26,23 @@ install_packages() {
             continue
         fi
         case "$_ip_arg" in
-            -v | --verbose)
-                UNY_VERBOSE=1
-                export UNY_VERBOSE
-                ;;
-            -j | --jobs)
-                _ip_skip_next="yes"
-                ;;
-            -j[0-9]*)
-                _ip_jobs="$(uny_validate_jobs "${_ip_arg#-j}")"
-                ;;
-            --jobs=*)
-                _ip_jobs="$(uny_validate_jobs "${_ip_arg#--jobs=}")"
-                ;;
-            *)
-                _ip_specs="${_ip_specs}${_ip_arg}
+        -v | --verbose)
+            UNY_VERBOSE=1
+            export UNY_VERBOSE
+            ;;
+        -j | --jobs)
+            _ip_skip_next="yes"
+            ;;
+        -j[0-9]*)
+            _ip_jobs="$(uny_validate_jobs "${_ip_arg#-j}")"
+            ;;
+        --jobs=*)
+            _ip_jobs="$(uny_validate_jobs "${_ip_arg#--jobs=}")"
+            ;;
+        *)
+            _ip_specs="${_ip_specs}${_ip_arg}
 "
-                ;;
+            ;;
         esac
     done
 
@@ -74,13 +74,13 @@ install_packages() {
         [ -n "$pkgopt" ] || continue
         parse_pkg_options
         case "$pkg" in
-            trunk | sapling | seedling)
-                uny_install_rootfs || {
-                    rm -rf "$_ip_workdir"
-                    exit 1
-                }
-                continue
-                ;;
+        trunk | sapling | seedling)
+            uny_install_rootfs || {
+                rm -rf "$_ip_workdir"
+                exit 1
+            }
+            continue
+            ;;
         esac
         get_pkg_release_version_and_download_url || {
             rm -rf "$_ip_workdir"
@@ -132,7 +132,7 @@ install_packages() {
                 [ -n "$pkgopt" ] || continue
                 parse_pkg_options
                 case "$pkg" in
-                    trunk | sapling | seedling) continue ;;
+                trunk | sapling | seedling) continue ;;
                 esac
                 printf '%s\n' "$pkgopt" >>"$_ip_legacy_specs"
             done <"$_ip_specs_file"
@@ -273,15 +273,15 @@ system_install_packages() {
             continue
         fi
         case "$pkgopt" in
-            -v | --verbose | -j[0-9]* | --jobs=*) continue ;;
-            -j | --jobs)
-                _sip_skip_next="yes"
-                continue
-                ;;
+        -v | --verbose | -j[0-9]* | --jobs=*) continue ;;
+        -j | --jobs)
+            _sip_skip_next="yes"
+            continue
+            ;;
         esac
         parse_pkg_options
         case "$pkg" in
-            trunk | sapling | seedling) continue ;;
+        trunk | sapling | seedling) continue ;;
         esac
         if ! grep -q "^+ unypkg/${pkg}\$" /uny/ver/local 2>/dev/null; then
             echo "+ unypkg/${pkg}" >>/uny/ver/local
@@ -313,6 +313,10 @@ unyp_sync() {
 
 uny_detect_installed_parts() {
     _pkg_dir="$1"
+    if [ -s "${_pkg_dir}/meta/splits" ]; then
+        awk 'NF { if (!seen[$1]++) out = (out ? out " " : "") $1 } END { print out }' "${_pkg_dir}/meta/splits"
+        return 0
+    fi
     if [ -s "${_pkg_dir}/meta/parts" ]; then
         cat "${_pkg_dir}/meta/parts"
         return 0
@@ -328,7 +332,43 @@ uny_detect_installed_parts() {
 }
 
 unyp_upgrade() {
-    if [ "${UNY_INDEX_TTL:-300}" -gt 0 ] 2>/dev/null; then
+    _targets=""
+    _upg_skip_next="no"
+    for _arg in "$@"; do
+        if [ "$_upg_skip_next" = "yes" ]; then
+            UNY_JOBS_CLI="$_arg"
+            export UNY_JOBS_CLI
+            _upg_skip_next="no"
+            continue
+        fi
+        case "$_arg" in
+        -v | --verbose)
+            UNY_VERBOSE=1
+            export UNY_VERBOSE
+            ;;
+        --offline)
+            UNY_OFFLINE=1
+            export UNY_OFFLINE
+            ;;
+        -j | --jobs)
+            _upg_skip_next="yes"
+            ;;
+        -j[0-9]*)
+            UNY_JOBS_CLI="${_arg#-j}"
+            export UNY_JOBS_CLI
+            ;;
+        --jobs=*)
+            UNY_JOBS_CLI="${_arg#--jobs=}"
+            export UNY_JOBS_CLI
+            ;;
+        *)
+            _targets="${_targets}${_arg}
+"
+            ;;
+        esac
+    done
+
+    if [ "${UNY_OFFLINE:-0}" != "1" ]; then
         uny_refresh_index 2>/dev/null || uny_ensure_index 2>/dev/null || true
     else
         uny_ensure_index 2>/dev/null || true
@@ -338,13 +378,7 @@ unyp_upgrade() {
         return 1
     }
 
-    _targets=""
-    if [ $# -gt 0 ]; then
-        for _arg in "$@"; do
-            _targets="${_targets}${_arg}
-"
-        done
-    else
+    if [ -z "$_targets" ]; then
         for _pdir in /uny/pkg/*; do
             [ -d "$_pdir" ] || continue
             _p="$(basename "$_pdir")"
@@ -357,12 +391,13 @@ unyp_upgrade() {
     _upgraded=0
     _tmp_targets="/tmp/.uny_upg_$$"
     printf '%s' "$_targets" >"$_tmp_targets"
+    set --
     while IFS= read -r _spec; do
         [ -n "$_spec" ] || continue
         _p="${_spec%%/*}"
         _pfx=""
         case "$_spec" in
-            */*) _pfx="${_spec#*/}" ;;
+        */*) _pfx="${_spec#*/}" ;;
         esac
 
         if [ ! -d "/uny/pkg/$_p" ]; then
@@ -375,10 +410,20 @@ unyp_upgrade() {
 
         _series_count="$(awk -v p="$_p" 'BEGIN{RS="";FS="\n";c=0}{for(i=1;i<=NF;i++)if($i=="P:"p){c++;break}}END{print c}' "$_idx_file")"
 
-        for _inst_ver in $_inst_vers; do
+        if [ -n "$_pfx" ]; then
+            _check_vers="$(printf '%s\n' "$_inst_vers" | awk -v pfx="$_pfx" 'index($0, pfx) == 1 { latest = $0 } END { if (latest != "") print latest }')"
+        elif [ "${_series_count:-0}" -gt 1 ]; then
+            # Multi-series package (e.g. php 7.4/8.4/8.5, openssl 3.5/4.x): check only newest installed per major.minor series
+            _check_vers="$(printf '%s\n' "$_inst_vers" | awk -F. '{ s = (NF >= 2 ? $1"."$2 : $1); latest[s] = $0 } END { for (k in latest) print latest[k] }' | sort -V)"
+        else
+            # Single-series package: check only newest installed version
+            _check_vers="$(printf '%s\n' "$_inst_vers" | tail -n 1)"
+        fi
+        [ -n "$_check_vers" ] || continue
+
+        for _inst_ver in $_check_vers; do
             _lookup_pfx="$_pfx"
             if [ -z "$_lookup_pfx" ] && [ "${_series_count:-0}" -gt 1 ]; then
-                # Multi-series package (e.g. php 7.4/8.4/8.5): stay within installed major.minor series
                 _lookup_pfx="$(printf '%s' "$_inst_ver" | awk -F. '{if (NF>=2) print $1"."$2"."; else print $1}')"
             fi
 
@@ -396,52 +441,91 @@ unyp_upgrade() {
             fi
 
             _parts="$(uny_detect_installed_parts "/uny/pkg/${_p}/${_inst_ver}")"
-            _install_spec="${_p}/${_avail_ver}"
+            _has_run="no"
+            _opt_suffix=""
+            _extra_sp_list=""
+            _missing_parts=""
+
             for _part in $_parts; do
+                if [ "$_part" != "run" ] && ! uny_index_has_split "$_idx_file" "$_p" "$_avail_ver" "$_part"; then
+                    continue
+                fi
+                if uny_split_is_installed "$_p" "$_avail_ver" "$_part"; then
+                    continue
+                fi
+                _missing_parts="${_missing_parts:+${_missing_parts} }${_part}"
                 case "$_part" in
-                    dev) _install_spec="${_install_spec}/dev" ;;
-                    doc) _install_spec="${_install_spec}/doc" ;;
-                    src) _install_spec="${_install_spec}/src" ;;
+                run) _has_run="yes" ;;
+                dev | doc | src) _opt_suffix="${_opt_suffix}/${_part}" ;;
+                *) _extra_sp_list="${_extra_sp_list:+${_extra_sp_list} }${_part}" ;;
                 esac
             done
-            echo "Upgrading ${_p}: ${_inst_ver} -> ${_avail_ver} (${_parts})"
-            install_packages "$_install_spec"
+
+            [ -n "$_missing_parts" ] || continue
+
+            echo "Upgrading ${_p}: ${_inst_ver} -> ${_avail_ver} (${_missing_parts})"
+            if [ "$_has_run" = "yes" ]; then
+                set -- "$@" "${_p}/${_avail_ver}${_opt_suffix}"
+                for _sp in $_extra_sp_list; do
+                    set -- "$@" "${_p}/${_avail_ver}:${_sp}"
+                done
+            else
+                for _part in $_missing_parts; do
+                    set -- "$@" "${_p}/${_avail_ver}:${_part}"
+                done
+            fi
             _upgraded=$((_upgraded + 1))
         done
     done <"$_tmp_targets"
     rm -f "$_tmp_targets"
 
-    if [ "$_upgraded" -eq 0 ]; then
+    if [ "$_upgraded" -eq 0 ] || [ $# -eq 0 ]; then
         echo "All installed packages are up to date."
+        return 0
+    fi
+
+    _upg_hooks_file="$(mktemp /tmp/.uny_upg_hooks.XXXXXX)" || return 1
+    if ! UNY_POST_HOOKS_FILE="$_upg_hooks_file" install_packages "$@"; then
+        rm -f "$_upg_hooks_file"
+        return 1
     fi
 
     _nux_link="$(uny_nux_path)"
     if [ -L "$_nux_link" ] || [ -f /uny/ver/manifest ] || [ -f /uny/ver/local ]; then
-        if [ "$_upgraded" -gt 0 ] || [ ! -L "$_nux_link" ]; then
-            if [ -L "$_nux_link" ]; then
-                _current_gen="$(basename "$(readlink "$_nux_link")")"
-                _snapshot="${_current_gen%-*}"
-                _local_rev="${_current_gen##*-l}"
-                _next_gen="${_snapshot}-l$((_local_rev + 1))"
-            else
-                _snapshot="$(date -u +"%Y.%m")-b${GITHUB_RUN_NUMBER:-${GITHUB_RUN_ID:-0}}"
-                _next_gen="${_snapshot}-l0"
-            fi
-            uny_materialize_generation "$_next_gen"
-            echo "Switched ${_nux_link} -> /uny/ver/$_next_gen"
+        if [ -L "$_nux_link" ]; then
+            _current_gen="$(basename "$(readlink "$_nux_link")")"
+            _snapshot="${_current_gen%-*}"
+            _local_rev="${_current_gen##*-l}"
+            _next_gen="${_snapshot}-l$((_local_rev + 1))"
+        else
+            _snapshot="$(date -u +"%Y.%m")-b${GITHUB_RUN_NUMBER:-${GITHUB_RUN_ID:-0}}"
+            _next_gen="${_snapshot}-l0"
+        fi
+        if ! uny_materialize_generation "$_next_gen"; then
+            rm -f "$_upg_hooks_file"
+            return 1
+        fi
+        echo "Switched ${_nux_link} -> /uny/ver/$_next_gen"
+    fi
+
+    if [ -s "$_upg_hooks_file" ]; then
+        if ! uny_run_phase3_hooks "$_upg_hooks_file"; then
+            rm -f "$_upg_hooks_file"
+            return 1
         fi
     fi
+    rm -f "$_upg_hooks_file"
 }
 
 unyp_remove() {
     _force="no"
     while [ $# -gt 0 ]; do
         case "$1" in
-            -f | --force)
-                _force="yes"
-                shift
-                ;;
-            *) break ;;
+        -f | --force)
+            _force="yes"
+            shift
+            ;;
+        *) break ;;
         esac
     done
 
@@ -455,7 +539,7 @@ unyp_remove() {
         _p="${_spec%%/*}"
         _v=""
         case "$_spec" in
-            */*) _v="${_spec#*/}" ;;
+        */*) _v="${_spec#*/}" ;;
         esac
 
         if [ "$_p" = "unypkg" ]; then
@@ -523,11 +607,11 @@ unyp_search() {
     _use_stored="no"
     while [ $# -gt 0 ]; do
         case "$1" in
-            -a | --all)
-                _use_stored="yes"
-                shift
-                ;;
-            *) break ;;
+        -a | --all)
+            _use_stored="yes"
+            shift
+            ;;
+        *) break ;;
         esac
     done
     uny_search_index "${1:-}" "$_use_stored"
@@ -591,17 +675,17 @@ unyp_gc() {
         [ -n "$_bin_link" ] || continue
         _target="$(readlink -f "$_bin_link" 2>/dev/null || true)"
         case "$_target" in
-            /uny/pkg/*)
-                _pkg_key="$(printf '%s\n' "${_target#/uny/pkg/}" | cut -d/ -f1,2)"
-                _split_key="${_pkg_key}:run"
-                if ! grep -Fxq "$_split_key" "$_live_splits"; then
-                    echo "$_split_key" >>"$_live_splits"
-                    echo "$_split_key" >>"$_queue_file"
-                fi
-                if ! grep -Fxq "$_pkg_key" "$_live_file"; then
-                    echo "$_pkg_key" >>"$_live_file"
-                fi
-                ;;
+        /uny/pkg/*)
+            _pkg_key="$(printf '%s\n' "${_target#/uny/pkg/}" | cut -d/ -f1,2)"
+            _split_key="${_pkg_key}:run"
+            if ! grep -Fxq "$_split_key" "$_live_splits"; then
+                echo "$_split_key" >>"$_live_splits"
+                echo "$_split_key" >>"$_queue_file"
+            fi
+            if ! grep -Fxq "$_pkg_key" "$_live_file"; then
+                echo "$_pkg_key" >>"$_live_file"
+            fi
+            ;;
         esac
     done <"$_links_file"
     rm -f "$_links_file"
@@ -620,8 +704,8 @@ unyp_gc() {
                     _rdep="${_rdep#unypkg/}"
                     _dep_key="${_rdep%:*}"
                     case "$_rdep" in
-                        *:*) _dep_sp="${_rdep##*:}" ;;
-                        *) _dep_sp="run" ;;
+                    *:*) _dep_sp="${_rdep##*:}" ;;
+                    *) _dep_sp="run" ;;
                     esac
                     _dep_split_key="${_dep_key}:${_dep_sp}"
                     if [ -d "/uny/pkg/$_dep_key" ]; then
@@ -641,17 +725,17 @@ unyp_gc() {
                         [ -L "$_dep_link" ] || continue
                         _target="$(readlink -f "$_dep_link" 2>/dev/null || true)"
                         case "$_target" in
-                            /uny/pkg/*)
-                                _dep_key="$(printf '%s\n' "${_target#/uny/pkg/}" | cut -d/ -f1,2)"
-                                _dep_split_key="${_dep_key}:run"
-                                if ! grep -Fxq "$_dep_split_key" "$_live_splits"; then
-                                    echo "$_dep_split_key" >>"$_live_splits"
-                                    echo "$_dep_split_key" >>"$_next_queue"
-                                fi
-                                if ! grep -Fxq "$_dep_key" "$_live_file"; then
-                                    echo "$_dep_key" >>"$_live_file"
-                                fi
-                                ;;
+                        /uny/pkg/*)
+                            _dep_key="$(printf '%s\n' "${_target#/uny/pkg/}" | cut -d/ -f1,2)"
+                            _dep_split_key="${_dep_key}:run"
+                            if ! grep -Fxq "$_dep_split_key" "$_live_splits"; then
+                                echo "$_dep_split_key" >>"$_live_splits"
+                                echo "$_dep_split_key" >>"$_next_queue"
+                            fi
+                            if ! grep -Fxq "$_dep_key" "$_live_file"; then
+                                echo "$_dep_key" >>"$_live_file"
+                            fi
+                            ;;
                         esac
                     done
                 fi
@@ -688,7 +772,7 @@ unyp_gc() {
         [ -d "$_pkg_dir" ] || continue
         _pkg_key="${_pkg_dir#/uny/pkg/}"
         case "$_pkg_key" in
-            unypkg/*) continue ;;
+        unypkg/*) continue ;;
         esac
         if ! grep -Fxq "$_pkg_key" "$_live_file"; then
             echo "Garbage collecting unreferenced package: $_pkg_key"
@@ -835,8 +919,8 @@ unyp_verify() {
                 _rline="${_rline#unypkg/}"
                 _dep_pv="${_rline%:*}"
                 case "$_rline" in
-                    *:*) _dep_sp="${_rline##*:}" ;;
-                    *) _dep_sp="run" ;;
+                *:*) _dep_sp="${_rline##*:}" ;;
+                *) _dep_sp="run" ;;
                 esac
                 _dep_p="${_dep_pv%%/*}"
                 _dep_v="${_dep_pv#*/}"
@@ -881,110 +965,116 @@ unyp_status() {
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        -v | --verbose)
-            UNY_VERBOSE=1
-            export UNY_VERBOSE
-            shift
-            ;;
-        --allow-downgrade)
-            UNY_ALLOW_DOWNGRADE=1
-            export UNY_ALLOW_DOWNGRADE
-            shift
-            ;;
-        -j | --jobs)
-            if [ $# -lt 2 ]; then
-                echo "Error: $1 requires a numeric argument." >&2
-                exit 1
-            fi
-            UNY_JOBS_CLI="$2"
-            export UNY_JOBS_CLI
-            shift 2
-            ;;
-        -j[0-9]*)
-            UNY_JOBS_CLI="${1#-j}"
-            export UNY_JOBS_CLI
-            shift
-            ;;
-        --jobs=*)
-            UNY_JOBS_CLI="${1#--jobs=}"
-            export UNY_JOBS_CLI
-            shift
-            ;;
-        *) break ;;
+    -v | --verbose)
+        UNY_VERBOSE=1
+        export UNY_VERBOSE
+        shift
+        ;;
+    --offline)
+        UNY_OFFLINE=1
+        export UNY_OFFLINE
+        shift
+        ;;
+    --allow-downgrade)
+        UNY_ALLOW_DOWNGRADE=1
+        export UNY_ALLOW_DOWNGRADE
+        shift
+        ;;
+    -j | --jobs)
+        if [ $# -lt 2 ]; then
+            echo "Error: $1 requires a numeric argument." >&2
+            exit 1
+        fi
+        UNY_JOBS_CLI="$2"
+        export UNY_JOBS_CLI
+        shift 2
+        ;;
+    -j[0-9]*)
+        UNY_JOBS_CLI="${1#-j}"
+        export UNY_JOBS_CLI
+        shift
+        ;;
+    --jobs=*)
+        UNY_JOBS_CLI="${1#--jobs=}"
+        export UNY_JOBS_CLI
+        shift
+        ;;
+    *) break ;;
     esac
 done
 
 case "${1:-}" in
-    i | inst | install)
+i | inst | install)
+    shift
+    install_packages "$@"
+    ;;
+si | sysi | sysinst | system-install)
+    shift
+    system_install_packages "$@"
+    ;;
+sync)
+    shift
+    unyp_sync "$@"
+    ;;
+upgrade)
+    shift
+    unyp_upgrade "$@"
+    ;;
+rm | remove | uninstall)
+    shift
+    unyp_remove "$@"
+    ;;
+s | search)
+    shift
+    unyp_search "$@"
+    ;;
+info | show)
+    shift
+    unyp_info "$@"
+    ;;
+rb | rollback)
+    shift
+    unyp_rollback "$@"
+    ;;
+gc)
+    shift
+    unyp_gc "$@"
+    ;;
+autoremove | ar)
+    shift
+    unyp_autoremove
+    ;;
+verify)
+    unyp_verify
+    ;;
+st | status)
+    unyp_status
+    ;;
+l | ls | list)
+    shift
+    list_packages "$@"
+    ;;
+u | update)
+    shift
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        --allow-downgrade)
+            UNY_ALLOW_DOWNGRADE=1
+            export UNY_ALLOW_DOWNGRADE
+            ;;
+        esac
         shift
-        install_packages "$@"
-        ;;
-    si | sysi | sysinst | system-install)
-        shift
-        system_install_packages "$@"
-        ;;
-    sync)
-        shift
-        unyp_sync "$@"
-        ;;
-    upgrade)
-        shift
-        unyp_upgrade "$@"
-        ;;
-    rm | remove | uninstall)
-        shift
-        unyp_remove "$@"
-        ;;
-    s | search)
-        shift
-        unyp_search "$@"
-        ;;
-    info | show)
-        shift
-        unyp_info "$@"
-        ;;
-    rb | rollback)
-        shift
-        unyp_rollback "$@"
-        ;;
-    gc)
-        shift
-        unyp_gc "$@"
-        ;;
-    autoremove | ar)
-        unyp_autoremove
-        ;;
-    verify)
-        unyp_verify
-        ;;
-    st | status)
-        unyp_status
-        ;;
-    l | ls | list)
-        shift
-        list_packages "$@"
-        ;;
-    u | update)
-        shift
-        while [ $# -gt 0 ]; do
-            case "$1" in
-                --allow-downgrade)
-                    UNY_ALLOW_DOWNGRADE=1
-                    export UNY_ALLOW_DOWNGRADE
-                    ;;
-            esac
-            shift
-        done
-        uny_refresh_index && echo "Updated harvest index (/uny/cache/fruits.idx)."
-        ;;
-    uu | upd | upduny | update-unypkg)
-        update_unypkg
-        exit 0
-        ;;
-    -V | --version | version)
-        unyp_version
-        ;;
-    *)
-        print_help_unyp
-        ;;
+    done
+    uny_refresh_index && echo "Updated harvest index (/uny/cache/fruits.idx)."
+    ;;
+uu | upd | upduny | update-unypkg)
+    update_unypkg
+    exit 0
+    ;;
+-V | --version | version)
+    unyp_version
+    ;;
+*)
+    print_help_unyp
+    ;;
 esac
