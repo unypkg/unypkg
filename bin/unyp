@@ -74,7 +74,7 @@ install_packages() {
         [ -n "$pkgopt" ] || continue
         parse_pkg_options
         case "$pkg" in
-        trunk | sapling | seedling)
+        trunk | sapling | seedling | lug)
             uny_install_rootfs || {
                 rm -rf "$_ip_workdir"
                 exit 1
@@ -132,7 +132,7 @@ install_packages() {
                 [ -n "$pkgopt" ] || continue
                 parse_pkg_options
                 case "$pkg" in
-                trunk | sapling | seedling) continue ;;
+                trunk | sapling | seedling | lug) continue ;;
                 esac
                 printf '%s\n' "$pkgopt" >>"$_ip_legacy_specs"
             done <"$_ip_specs_file"
@@ -174,7 +174,7 @@ install_packages() {
                 printf '\r\033[K%s: Installed\n' "$_ip_done_label"
             done <"$_ip_labels_file"
         fi
-    elif [ -s "$_ip_labels_file" ] && [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
+    elif [ ! -s "$_ip_legacy_specs" ] && [ -s "$_ip_labels_file" ] && [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
         while IFS= read -r _ip_done_label; do
             [ -n "$_ip_done_label" ] || continue
             printf '%s: Already installed\n' "$_ip_done_label"
@@ -281,7 +281,7 @@ system_install_packages() {
         esac
         parse_pkg_options
         case "$pkg" in
-        trunk | sapling | seedling) continue ;;
+        trunk | sapling | seedling | lug) continue ;;
         esac
         if ! grep -q "^+ unypkg/${pkg}\$" /uny/ver/local 2>/dev/null; then
             echo "+ unypkg/${pkg}" >>/uny/ver/local

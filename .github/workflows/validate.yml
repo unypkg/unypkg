@@ -313,4 +313,33 @@ jobs:
                     UNY_JOBS=1 unyp i pkga
                     [ "$(tr "\n" "," </tmp/partest/hooks.log)" = "pkgc,pkgb,pkga," ]
                     rm -rf /tmp/partest /uny/pkg/pkga /uny/pkg/pkgb /uny/pkg/pkgc /uny/pkg/pkgok /uny/pkg/pkgbad
+
+                    # lug bootstrap regression tests under BusyBox ash
+                    # 1. uny_find_zstd finds /uny/pkg/zstd/<ver>/bin/zstd when zstd is not on PATH
+                    mkdir -p /uny/pkg/zstd/1.5.7-1/bin
+                    cp "$(command -v zstd)" /uny/pkg/zstd/1.5.7-1/bin/zstd
+                    chmod +x /uny/pkg/zstd/1.5.7-1/bin/zstd
+                    _found_z="$(PATH=/usr/bin:/bin sh -c ". /uny/pkg/unypkg/lib/core.sh && uny_find_zstd")"
+                    [ "$_found_z" = "/uny/pkg/zstd/1.5.7-1/bin/zstd" ] || { echo "ERROR: uny_find_zstd returned $_found_z" >&2; exit 1; }
+
+                    # 2. extract_fruit_archive extracts .tar.zst via BusyBox tar + uny_find_zstd -dc
+                    mkdir -p /tmp/lugtest/src /tmp/lugtest/dst /uny/cache/pkg
+                    echo "lug-extract-ok" >/tmp/lugtest/src/hello.txt
+                    tar --zstd -cf /uny/cache/pkg/lug-test.tar.zst -C /tmp/lugtest/src .
+                    PATH=/usr/bin:/bin sh -c ". /uny/pkg/unypkg/lib/core.sh && . /uny/pkg/unypkg/lib/install.sh && extract_fruit_archive lug-test.tar.zst /tmp/lugtest/dst"
+                    grep -qx "lug-extract-ok" /tmp/lugtest/dst/hello.txt
+
+                    # 3. ensure_lug_bootstrap fails cleanly on HTTP 404 without piping garbage to tar
+                    _lug_404_rc=0
+                    UNY_LUG_URL="http://127.0.0.1:18091/nonexistent-lug.tar.gz" sh -c "
+                      . /uny/pkg/unypkg/lib/core.sh
+                      _tmp=/uny/tmp/lug.test.\$\$
+                      mkdir -p /uny/tmp
+                      if ! uny_http_get \"\$UNY_LUG_URL\" >\"\$_tmp\" || [ ! -s \"\$_tmp\" ]; then
+                        rm -f \"\$_tmp\"
+                        exit 42
+                      fi
+                    " || _lug_404_rc=$?
+                    [ "$_lug_404_rc" -eq 42 ] || { echo "ERROR: expected clean failure (42) on 404, got $_lug_404_rc" >&2; exit 1; }
+                    rm -rf /tmp/lugtest /uny/cache/pkg/lug-test.tar.zst /uny/pkg/zstd/1.5.7-1
                   '

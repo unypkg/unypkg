@@ -17,7 +17,7 @@ fi
 
 # Hard host prerequisites (cannot bootstrap without these)
 _missing=""
-for _app in tar grep sed awk gzip; do
+for _app in tar grep sed awk; do
     command -v "$_app" >/dev/null 2>&1 || _missing="${_missing} ${_app}"
 done
 if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
@@ -98,64 +98,47 @@ export unypkg_install_dir=/uny/pkg/unypkg
 update_unypkg
 uny_configure_path
 
-# Self-bootstrappable tools (installed in dependency order)
-ensure_bootstrap_cmd() {
-    _cmd="$1"
-    case "$_cmd" in
-    zstd)
-        if command -v zstd >/dev/null 2>&1; then
-            return 0
-        fi
-        for _z_bin in /uny/pkg/zstd/*/bin/zstd /uny/pkg/unypkg/bin/zstd; do
-            if [ -x "$_z_bin" ]; then
-                PATH="$(dirname "$_z_bin"):${PATH}"
-                export PATH
-                return 0
-            fi
-        done
-        echo "Host has no zstd; installing static bootstrap zstd..."
-        _arch="$(uname -m)"
-        _zurl="${UNY_ZSTD_BOOTSTRAP_URL:-https://github.com/unypkg/fruits/releases/download/bootstrap/zstd-bootstrap-${_arch}.tar.gz}"
-        mkdir -p /uny/pkg/unypkg/bin
-        if ! uny_http_get "$_zurl" | tar -xz -C /uny/pkg/unypkg/bin; then
-            echo "ERROR: Failed to install bootstrap zstd from ${_zurl}." >&2
-            return 1
-        fi
-        if [ -f /uny/pkg/unypkg/bin/zstd-small ]; then
-            mv -f /uny/pkg/unypkg/bin/zstd-small /uny/pkg/unypkg/bin/zstd
-        fi
-        if [ ! -f /uny/pkg/unypkg/bin/zstd ]; then
-            echo "ERROR: Bootstrap archive did not contain zstd binary." >&2
-            return 1
-        fi
-        chmod +x /uny/pkg/unypkg/bin/zstd
-        PATH="/uny/pkg/unypkg/bin:${PATH}"
-        export PATH
-        ;;
-    rsign)
-        if command -v rsign >/dev/null 2>&1; then
-            return 0
-        fi
-        for _rs_bin in /uny/pkg/rsign2/*/bin/rsign; do
-            [ -x "$_rs_bin" ] && return 0
-        done
-        echo "Installing rsign2 for index signature verification..."
-        if ! UNY_KEYS_DIR=/nonexistent /uny/pkg/unypkg/bin/unyp install rsign2; then
-            echo "ERROR: Failed to install rsign2 for index signature verification." >&2
-            return 1
-        fi
-        rm -f /uny/cache/fresh-fruits.idx* /uny/cache/fruits.idx*
-        ;;
-    *)
-        echo "ERROR: Unknown bootstrap command '$_cmd'." >&2
+# Self-bootstrappable minimal fruit-transport assortment (`lug`: zstd, rsign, curl)
+ensure_lug_bootstrap() {
+    if ! command -v uny_find_rsign >/dev/null 2>&1 && [ -f /uny/pkg/unypkg/lib/index.sh ]; then
+        . /uny/pkg/unypkg/lib/index.sh
+    fi
+    if uny_find_zstd >/dev/null 2>&1 && command -v uny_find_rsign >/dev/null 2>&1 && uny_find_rsign >/dev/null 2>&1; then
+        return 0
+    fi
+    _arch="$(uname -m)"
+    if command -v zstd >/dev/null 2>&1; then
+        _lug_ext="tar.zst"
+    else
+        _lug_ext="tar.gz"
+    fi
+    _lug_url="${UNY_LUG_URL:-https://github.com/unypkg/root/releases/latest/download/lug-${_arch}.${_lug_ext}}"
+    _lug_tmp="/uny/tmp/lug.${_lug_ext}.$$"
+    mkdir -p /uny/tmp
+    echo "Bootstrapping minimal transport assortment (lug-${_arch}.${_lug_ext})..."
+    if ! uny_http_get "$_lug_url" >"$_lug_tmp" || [ ! -s "$_lug_tmp" ]; then
+        rm -f "$_lug_tmp"
+        echo "ERROR: Failed to download lug bootstrap archive from ${_lug_url}." >&2
         return 1
-        ;;
-    esac
+    fi
+    if [ "$_lug_ext" = "tar.zst" ]; then
+        if ! zstd -dc "$_lug_tmp" | tar -x -C /uny; then
+            rm -f "$_lug_tmp"
+            echo "ERROR: Failed to extract ${_lug_tmp} into /uny." >&2
+            return 1
+        fi
+    else
+        if ! tar -xzf "$_lug_tmp" -C /uny; then
+            rm -f "$_lug_tmp"
+            echo "ERROR: Failed to extract ${_lug_tmp} into /uny." >&2
+            return 1
+        fi
+    fi
+    rm -f "$_lug_tmp"
+    /uny/pkg/unypkg/bin/unyp update
 }
 
-for _bcmd in zstd rsign; do
-    ensure_bootstrap_cmd "$_bcmd" || exit 1
-done
+ensure_lug_bootstrap || exit 1
 
 tee /uny/uny/root/.profile >/dev/null <<'EOF'
 . /uny/pkg/unypkg/lib/core.sh

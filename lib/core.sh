@@ -21,6 +21,21 @@ uny_glibc_ld() {
     [ -e "$_ld_path" ] && printf '%s\n' "$_ld_path"
 }
 
+uny_find_zstd() {
+    if command -v zstd >/dev/null 2>&1; then
+        command -v zstd
+        return 0
+    fi
+    _z_found="$(for _z_bin in /uny/pkg/zstd/*/bin/zstd /uny/pkg/unypkg/bin/zstd; do
+        [ -x "$_z_bin" ] && printf '%s\n' "$_z_bin"
+    done | LC_ALL=C sort -V | tail -n 1)"
+    if [ -n "$_z_found" ]; then
+        printf '%s\n' "$_z_found"
+        return 0
+    fi
+    return 1
+}
+
 uny_find_curl() {
     if command -v curl >/dev/null 2>&1; then
         command -v curl

@@ -140,8 +140,12 @@ extract_fruit_archive() {
     fi
 
     mkdir -p "$_efa_dest"
+    _zstd_bin="$(uny_find_zstd)" || {
+        echo "ERROR: zstd not found." >&2
+        return 1
+    }
     if [ -z "$_efa_subpath" ]; then
-        tar --zstd -xf "/uny/cache/pkg/${_efa_asset}" -C "$_efa_dest"
+        "$_zstd_bin" -dc "/uny/cache/pkg/${_efa_asset}" | tar -x -C "$_efa_dest"
         return $?
     fi
 
@@ -150,7 +154,7 @@ extract_fruit_archive() {
         rm -f "$_list_tmp"
         return 1
     }
-    tar --zstd -tf "/uny/cache/pkg/${_efa_asset}" >"$_list_tmp" || {
+    "$_zstd_bin" -dc "/uny/cache/pkg/${_efa_asset}" | tar -t >"$_list_tmp" || {
         rm -f "$_list_tmp"
         return 1
     }
@@ -192,7 +196,7 @@ extract_fruit_archive() {
         echo "Subpath '${_efa_subpath}' not found in ${_efa_asset}." >&2
         return 1
     fi
-    tar --zstd -xf "/uny/cache/pkg/${_efa_asset}" -C "$_efa_dest" -T "$_want_tmp"
+    "$_zstd_bin" -dc "/uny/cache/pkg/${_efa_asset}" | tar -x -C "$_efa_dest" -T "$_want_tmp"
     _rc=$?
     rm -f "$_want_tmp"
     return $_rc
@@ -690,7 +694,25 @@ uny_install_rootfs() {
     done
     _rf_unlink=""
     tar --version 2>/dev/null | grep -q GNU && _rf_unlink="-U"
-    if [ -x /uny/pkg/unypkg/bin/unyp ]; then
+    if [ "$_rf_tar_flag" = "--zstd" ]; then
+        _zstd_bin="$(uny_find_zstd)" || {
+            echo "ERROR: zstd not found." >&2
+            return 1
+        }
+        if [ -x /uny/pkg/unypkg/bin/unyp ]; then
+            # shellcheck disable=SC2086
+            "$_zstd_bin" -dc "/uny/cache/pkg/${_rf_asset}" | tar $_rf_unlink -x --exclude='./pkg/unypkg' --exclude='pkg/unypkg' -C /uny || {
+                [ -t 1 ] && printf '\n'
+                return 1
+            }
+        else
+            # shellcheck disable=SC2086
+            "$_zstd_bin" -dc "/uny/cache/pkg/${_rf_asset}" | tar $_rf_unlink -x -C /uny || {
+                [ -t 1 ] && printf '\n'
+                return 1
+            }
+        fi
+    elif [ -x /uny/pkg/unypkg/bin/unyp ]; then
         # shellcheck disable=SC2086
         tar "$_rf_tar_flag" $_rf_unlink -xf "/uny/cache/pkg/${_rf_asset}" --exclude='./pkg/unypkg' --exclude='pkg/unypkg' -C /uny || {
             [ -t 1 ] && printf '\n'
