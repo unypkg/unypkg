@@ -103,59 +103,117 @@ uny_fetch_index_file() {
     base_url="${UNY_INDEX_BASE_URL:-https://raw.githubusercontent.com/${UNY_TREE_REPO:-unypkg/tree}/${UNY_TREE_REF:-main}/harvest}"
     index_url="${base_url}/${idx_name}"
     sig_url="${index_url}.minisig"
+    etag_file="${idx_dest}.etag"
     mkdir -p /uny/cache /uny/tmp
     tmp_idx="/uny/tmp/${idx_name}.tmp.$$"
     tmp_sig="/uny/tmp/${idx_name}.minisig.tmp.$$"
-
-    if ! uny_http_get "$index_url" "$tmp_idx" 2>/dev/null || [ ! -s "$tmp_idx" ]; then
-        rm -f "$tmp_idx" "$tmp_sig"
-        return 1
-    fi
+    tmp_hdr="/uny/tmp/${idx_name}.hdr.tmp.$$"
 
     _keys_dir="${UNY_KEYS_DIR:-/uny/etc/unypkg/keys}"
+    _need_sig=0
     if [ -s "${_keys_dir}/current.pub" ] || [ -s "${_keys_dir}/next.pub" ] || [ "${UNY_REQUIRE_SIG:-0}" = "1" ]; then
+        _need_sig=1
+    fi
+
+    _used_etag=0
+    _new_etag=""
+    case "$index_url" in
+    http://* | https://*)
+        if [ "${UNY_HTTP_NO_ETAG:-0}" != "1" ] && command -v curl >/dev/null 2>&1; then
+            _used_etag=1
+            _prev_etag=""
+            if [ -s "$idx_dest" ] && [ -s "$etag_file" ]; then
+                if [ "$_need_sig" -eq 0 ] || [ -s "${idx_dest}.minisig" ]; then
+                    _prev_etag="$(cat "$etag_file" 2>/dev/null || true)"
+                fi
+            fi
+
+            if [ -n "$_prev_etag" ]; then
+                _http_code="$(curl -sSL --connect-timeout 15 --max-time 60 \
+                    -H "If-None-Match: ${_prev_etag}" \
+                    -D "$tmp_hdr" -o "$tmp_idx" -w '%{http_code}' \
+                    "$index_url" 2>/dev/null || echo 000)"
+            else
+                _http_code="$(curl -sSL --connect-timeout 15 --max-time 60 \
+                    -D "$tmp_hdr" -o "$tmp_idx" -w '%{http_code}' \
+                    "$index_url" 2>/dev/null || echo 000)"
+            fi
+
+            if [ "$_http_code" = "304" ] && [ -s "$idx_dest" ]; then
+                rm -f "$tmp_idx" "$tmp_sig" "$tmp_hdr"
+                return 0
+            fi
+            if [ "$_http_code" != "200" ] || [ ! -s "$tmp_idx" ]; then
+                rm -f "$tmp_idx" "$tmp_sig" "$tmp_hdr"
+                return 1
+            fi
+            _new_etag="$(awk 'tolower($1) == "etag:" { sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); print; exit }' "$tmp_hdr" 2>/dev/null || true)"
+            rm -f "$tmp_hdr"
+        fi
+        ;;
+    esac
+
+    if [ "$_used_etag" -eq 0 ]; then
+        if ! uny_http_get "$index_url" "$tmp_idx" 2>/dev/null || [ ! -s "$tmp_idx" ]; then
+            rm -f "$tmp_idx" "$tmp_sig" "$tmp_hdr"
+            return 1
+        fi
+    fi
+
+    if [ "$_need_sig" -eq 1 ]; then
         if ! uny_http_get "$sig_url" "$tmp_sig" 2>/dev/null || [ ! -s "$tmp_sig" ]; then
             echo "ERROR: Failed to download ${idx_name}.minisig." >&2
-            rm -f "$tmp_idx" "$tmp_sig"
+            rm -f "$tmp_idx" "$tmp_sig" "$tmp_hdr"
             return 1
         fi
         if ! uny_verify_index_file "$tmp_idx" "$tmp_sig" "$idx_name"; then
-            rm -f "$tmp_idx" "$tmp_sig"
+            rm -f "$tmp_idx" "$tmp_sig" "$tmp_hdr"
             return 1
         fi
     fi
 
     mv -f "$tmp_idx" "$idx_dest"
-    [ -s "$tmp_sig" ] && mv -f "$tmp_sig" "${idx_dest}.minisig" || rm -f "$tmp_sig"
+    if [ -s "$tmp_sig" ]; then
+        mv -f "$tmp_sig" "${idx_dest}.minisig"
+    else
+        rm -f "$tmp_sig"
+    fi
+    if [ -n "$_new_etag" ]; then
+        printf '%s\n' "$_new_etag" >"$etag_file"
+    fi
     return 0
 }
 
 uny_refresh_index() {
     if uny_fetch_index_file "fresh-fruits.idx" "/uny/cache/fresh-fruits.idx"; then
         cp -f /uny/cache/fresh-fruits.idx /uny/cache/fruits.idx
+        _UNY_INDEX_REFRESHED=1
         return 0
     fi
     if uny_fetch_index_file "fruits.idx" "/uny/cache/fruits.idx"; then
+        _UNY_INDEX_REFRESHED=1
         return 0
     fi
     return 1
 }
 
 uny_ensure_index() {
-    ttl="${UNY_INDEX_TTL:-300}"
-    if [ ! -s /uny/cache/fresh-fruits.idx ] && [ ! -s /uny/cache/fruits.idx ]; then
-        uny_refresh_index || return 1
-        return 0
-    fi
-    if [ "$ttl" -gt 0 ] 2>/dev/null; then
-        now_ts="$(date +%s)"
-        idx_check="/uny/cache/fresh-fruits.idx"
-        [ -s "$idx_check" ] || idx_check="/uny/cache/fruits.idx"
-        file_ts="$(stat -c %Y "$idx_check" 2>/dev/null || echo 0)"
-        if [ $((now_ts - file_ts)) -gt "$ttl" ]; then
-            uny_refresh_index || true
+    if [ "${_UNY_INDEX_REFRESHED:-0}" = "1" ]; then
+        if [ -s /uny/cache/fresh-fruits.idx ] || [ -s /uny/cache/fruits.idx ]; then
+            return 0
         fi
     fi
+    if [ "${UNY_OFFLINE:-0}" = "1" ]; then
+        if [ -s /uny/cache/fresh-fruits.idx ] || [ -s /uny/cache/fruits.idx ]; then
+            return 0
+        fi
+        return 1
+    fi
+    if uny_refresh_index; then
+        return 0
+    fi
+    # Fall back to cached index if offline / network error
+    [ -s /uny/cache/fresh-fruits.idx ] || [ -s /uny/cache/fruits.idx ]
 }
 
 uny_split_is_installed() {
@@ -203,7 +261,11 @@ uny_resolve_split_closure() {
     _rsc_stored="/uny/cache/stored-fruits.idx"
     case "$_rsc_idx" in
     /uny/cache/fresh-fruits.idx | /uny/cache/fruits.idx)
-        [ -s "$_rsc_stored" ] || uny_fetch_index_file "stored-fruits.idx" "$_rsc_stored" >/dev/null 2>&1 || true
+        if [ "${UNY_OFFLINE:-0}" != "1" ] && [ "${_UNY_STORED_REFRESHED:-0}" != "1" ]; then
+            if uny_fetch_index_file "stored-fruits.idx" "$_rsc_stored" >/dev/null 2>&1; then
+                _UNY_STORED_REFRESHED=1
+            fi
+        fi
         ;;
     esac
 
@@ -325,7 +387,6 @@ uny_resolve_split_closure() {
 uny_lookup_index_file() {
     lookup_file="$1"
     [ -s "$lookup_file" ] || return 1
-    # index stanzas are pre-sorted ascending by version; last matching V: is newest
     awk -v pkg="$pkg" -v pfx="${pkgveropt:-}" '
         BEGIN { RS=""; FS="\n" }
         {
@@ -336,13 +397,10 @@ uny_lookup_index_file() {
                 else if (substr($i, 1, 2) == "U:") u = substr($i, 3)
             }
             if (p == pkg && v != "" && (pfx == "" || index(v, pfx) == 1)) {
-                best_v = v; best_u = u
+                print v "\t" u
             }
         }
-        END {
-            if (best_v != "") print best_v "\t" best_u
-        }
-    ' "$lookup_file"
+    ' "$lookup_file" | LC_ALL=C sort -V | tail -n 1
 }
 
 get_pkg_from_tree_index() {
@@ -351,8 +409,10 @@ get_pkg_from_tree_index() {
     [ -s "$fresh_idx" ] || return 1
     idx_res="$(uny_lookup_index_file "$fresh_idx")" || idx_res=""
     if [ -z "$idx_res" ] && [ -n "${pkgveropt:-}" ]; then
-        if [ ! -s /uny/cache/stored-fruits.idx ] || [ "${UNY_INDEX_TTL:-300}" -gt 0 ] 2>/dev/null; then
-            uny_fetch_index_file "stored-fruits.idx" "/uny/cache/stored-fruits.idx" || true
+        if [ "${UNY_OFFLINE:-0}" != "1" ] && [ "${_UNY_STORED_REFRESHED:-0}" != "1" ]; then
+            if uny_fetch_index_file "stored-fruits.idx" "/uny/cache/stored-fruits.idx"; then
+                _UNY_STORED_REFRESHED=1
+            fi
         fi
         if [ -s /uny/cache/stored-fruits.idx ]; then
             idx_res="$(uny_lookup_index_file /uny/cache/stored-fruits.idx)" || idx_res=""
@@ -632,8 +692,10 @@ uny_search_index() {
         return 1
     }
     if [ "$_use_stored" = "yes" ]; then
-        if [ ! -s /uny/cache/stored-fruits.idx ]; then
-            uny_fetch_index_file "stored-fruits.idx" "/uny/cache/stored-fruits.idx" || true
+        if [ "${UNY_OFFLINE:-0}" != "1" ] && [ "${_UNY_STORED_REFRESHED:-0}" != "1" ]; then
+            if uny_fetch_index_file "stored-fruits.idx" "/uny/cache/stored-fruits.idx"; then
+                _UNY_STORED_REFRESHED=1
+            fi
         fi
         [ -s /uny/cache/stored-fruits.idx ] && _idx_file="/uny/cache/stored-fruits.idx"
     fi
@@ -688,40 +750,43 @@ uny_info_index() {
         return 1
     }
 
-    _stanza="$(awk -v pkg="$pkg" -v pfx="$pkgveropt" '
-        BEGIN { RS=""; FS="\n" }
-        {
-            p=""; v=""
-            for (i = 1; i <= NF; i++) {
-                if (substr($i, 1, 2) == "P:") p = substr($i, 3)
-                else if (substr($i, 1, 2) == "V:") v = substr($i, 3)
+    _match_ver="$(uny_lookup_index_file "$_idx_file" | cut -f1)"
+    _stanza=""
+    if [ -n "$_match_ver" ]; then
+        _stanza="$(awk -v pkg="$pkg" -v ver="$_match_ver" '
+            BEGIN { RS=""; FS="\n" }
+            {
+                p=""; v=""
+                for (i = 1; i <= NF; i++) {
+                    if (substr($i, 1, 2) == "P:") p = substr($i, 3)
+                    else if (substr($i, 1, 2) == "V:") v = substr($i, 3)
+                }
+                if (p == pkg && v == ver) { print $0; exit }
             }
-            if (p == pkg && v != "" && (pfx == "" || index(v, pfx) == 1)) {
-                best = $0
-            }
-        }
-        END { if (best != "") print best }
-    ' "$_idx_file")"
+        ' "$_idx_file")"
+    fi
 
     if [ -z "$_stanza" ] && [ -n "$pkgveropt" ]; then
-        if [ ! -s /uny/cache/stored-fruits.idx ]; then
-            uny_fetch_index_file "stored-fruits.idx" "/uny/cache/stored-fruits.idx" || true
+        if [ "${UNY_OFFLINE:-0}" != "1" ] && [ "${_UNY_STORED_REFRESHED:-0}" != "1" ]; then
+            if uny_fetch_index_file "stored-fruits.idx" "/uny/cache/stored-fruits.idx"; then
+                _UNY_STORED_REFRESHED=1
+            fi
         fi
         if [ -s /uny/cache/stored-fruits.idx ]; then
-            _stanza="$(awk -v pkg="$pkg" -v pfx="$pkgveropt" '
-                BEGIN { RS=""; FS="\n" }
-                {
-                    p=""; v=""
-                    for (i = 1; i <= NF; i++) {
-                        if (substr($i, 1, 2) == "P:") p = substr($i, 3)
-                        else if (substr($i, 1, 2) == "V:") v = substr($i, 3)
+            _match_ver="$(uny_lookup_index_file /uny/cache/stored-fruits.idx | cut -f1)"
+            if [ -n "$_match_ver" ]; then
+                _stanza="$(awk -v pkg="$pkg" -v ver="$_match_ver" '
+                    BEGIN { RS=""; FS="\n" }
+                    {
+                        p=""; v=""
+                        for (i = 1; i <= NF; i++) {
+                            if (substr($i, 1, 2) == "P:") p = substr($i, 3)
+                            else if (substr($i, 1, 2) == "V:") v = substr($i, 3)
+                        }
+                        if (p == pkg && v == ver) { print $0; exit }
                     }
-                    if (p == pkg && v != "" && (pfx == "" || index(v, pfx) == 1)) {
-                        best = $0
-                    }
-                }
-                END { if (best != "") print best }
-            ' /uny/cache/stored-fruits.idx)"
+                ' /uny/cache/stored-fruits.idx)"
+            fi
         fi
     fi
 
@@ -743,6 +808,7 @@ uny_info_index() {
             else if (k == "B") print "Build Deps:   " v
             else if (k == "T") print "Toolchain:    " v
             else if (k == "C") print "Commit:       " v
+            else if (k == "t") print "Built (UTC):  " v
             else if (k == "Z") print "Sizes:        " v
         }
     '

@@ -21,6 +21,20 @@ uny_glibc_ld() {
     [ -e "$_ld_path" ] && printf '%s\n' "$_ld_path"
 }
 
+uny_find_curl() {
+    if command -v curl >/dev/null 2>&1; then
+        command -v curl
+        return 0
+    fi
+    for _c_bin in /uny/pkg/curl/*/bin/curl; do
+        if [ -x "$_c_bin" ]; then
+            printf '%s\n' "$_c_bin"
+            return 0
+        fi
+    done
+    return 1
+}
+
 uny_consolidate_sbin() {
     _pkgdir="$1"
     if [ -d "$_pkgdir/sbin" ] && [ ! -L "$_pkgdir/sbin" ]; then
@@ -34,7 +48,7 @@ uny_consolidate_sbin() {
                 rm -f "$_entry"
             fi
         done
-        rmdir "$_pkgdir/sbin" 2>/dev/null || rm -rf "$_pkgdir/sbin"
+        rmdir "$_pkgdir/sbin" 2>/dev/null || rm -rf "${_pkgdir:?}/sbin"
     fi
 }
 
@@ -76,8 +90,10 @@ uny_materialize_generation() {
     mkdir -p "$_tmp_gen/bin"
 
     _excl_file="${_tmp_gen}/.excl"
+    _local_specs_file="${_tmp_gen}/.local_specs"
     _specs_file="${_tmp_gen}/.specs"
     : >"$_excl_file"
+    : >"$_local_specs_file"
     : >"$_specs_file"
 
     if [ -f "$_local_file" ]; then
@@ -92,11 +108,11 @@ uny_materialize_generation() {
                     _name="${_rel%%/*}"
                     _prefix="${_rel#*/}"
                     _best="$(find "/uny/pkg/$_name" -mindepth 1 -maxdepth 1 -type d -name "${_prefix}*" -exec basename {} \; 2>/dev/null | sort -V | tail -n 1)"
-                    [ -n "$_best" ] && printf '%s\n' "${_name}/${_best}" >>"$_specs_file"
+                    [ -n "$_best" ] && printf '%s\n' "${_name}/${_best}" >>"$_local_specs_file"
                     ;;
                 *)
                     _best="$(uny_latest_pkg_ver "$_rel" 2>/dev/null || true)"
-                    [ -n "$_best" ] && printf '%s\n' "${_rel}/${_best}" >>"$_specs_file"
+                    [ -n "$_best" ] && printf '%s\n' "${_rel}/${_best}" >>"$_local_specs_file"
                     ;;
                 esac
                 ;;
@@ -126,6 +142,11 @@ uny_materialize_generation() {
         ' "$_excl_file" "$_manifest_file" >>"$_specs_file"
     fi
 
+    # Append local '+' specs after manifest so local overrides win in bin/
+    if [ -s "$_local_specs_file" ]; then
+        cat "$_local_specs_file" >>"$_specs_file"
+    fi
+
     while IFS= read -r _rel_spec; do
         [ -n "$_rel_spec" ] || continue
         _pkg_dir="/uny/pkg/$_rel_spec"
@@ -147,7 +168,7 @@ uny_materialize_generation() {
         ln -s /uny/pkg/unypkg/bin/ldd "$_tmp_gen/bin/ldd"
     fi
 
-    rm -f "$_excl_file" "$_specs_file"
+    rm -f "$_excl_file" "$_local_specs_file" "$_specs_file"
     rm -rf "/uny/ver/${_gen_name}"
     mv -Tf "$_tmp_gen" "/uny/ver/${_gen_name}"
     uny_atomic_switch_gen "$_gen_name"
@@ -156,20 +177,21 @@ uny_materialize_generation() {
 uny_http_get() {
     _http_url="$1"
     _http_dest="${2:-}"
-    if command -v wget >/dev/null 2>&1; then
+    _curl_bin="$(uny_find_curl 2>/dev/null || true)"
+    if [ -n "$_curl_bin" ]; then
+        if [ -n "$_http_dest" ] && [ "$_http_dest" != "-" ]; then
+            "$_curl_bin" -fsSL --connect-timeout 15 --max-time 300 "$_http_url" -o "$_http_dest"
+        else
+            "$_curl_bin" -fsSL --connect-timeout 15 --max-time 300 "$_http_url"
+        fi
+    elif command -v wget >/dev/null 2>&1; then
         if [ -n "$_http_dest" ] && [ "$_http_dest" != "-" ]; then
             wget -q "$_http_url" -O "$_http_dest"
         else
             wget -q "$_http_url" -O-
         fi
-    elif command -v curl >/dev/null 2>&1; then
-        if [ -n "$_http_dest" ] && [ "$_http_dest" != "-" ]; then
-            curl -fsSL "$_http_url" -o "$_http_dest"
-        else
-            curl -fsSL "$_http_url"
-        fi
     else
-        echo "Error: neither wget nor curl is available to download $_http_url" >&2
+        echo "Error: neither curl nor wget is available to download $_http_url" >&2
         return 1
     fi
 }
@@ -357,7 +379,7 @@ EOF
         chmod 644 /etc/zsh/zshenv 2>/dev/null || true
     fi
 
-    if [ -d /etc/fish ] || case " $_detected_shells " in *" fish "*) true ;; *) false ;; esac; then
+    if [ -d /etc/fish ] || case " $_detected_shells " in *" fish "*) true ;; *) false ;; esac then
         if [ -d /etc/fish ] || [ -d /etc/fish/conf.d ]; then
             mkdir -p /etc/fish/conf.d
             if [ ! -e /etc/fish/conf.d/unypkg.fish ]; then
