@@ -1,12 +1,12 @@
 #!/usr/bin/env sh
-# shellcheck disable=1091,2154,2034
+# shellcheck disable=1091,2034,2154
 
 ### Install unypkg
 
 echo "Downloading and installing the universal package manager unypkg."
 
 if [ "$(id -u)" -gt 0 ]; then
-    echo "This needs to be run as root user. Not root, exiting..."
+    echo "This needs to be run as root user. Not root, exiting..." >&2
     exit 1
 fi
 
@@ -15,20 +15,32 @@ if [ -d /uny/pkg ] && [ "${UNY_ALLOW_REINSTALL:-no}" != "yes" ]; then
     exit 0
 fi
 
-for app in wget tar grep sed xz; do
-    if ! command -v "$app" >/dev/null 2>&1; then
-        echo "$app has to be installed. Exiting unypkg installation..."
-        exit 1
-    fi
+# Hard host prerequisites (cannot bootstrap without these)
+_missing=""
+for _app in tar grep sed awk gzip; do
+    command -v "$_app" >/dev/null 2>&1 || _missing="${_missing} ${_app}"
 done
+if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+    _missing="${_missing} curl|wget"
+fi
+if [ "${1:-}" = "buildsys" ] && ! command -v xz >/dev/null 2>&1; then
+    _missing="${_missing} xz"
+fi
+if [ -n "$_missing" ]; then
+    echo "Missing required host tools:${_missing}. Exiting unypkg installation..." >&2
+    exit 1
+fi
+
+fetch_stdout() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --connect-timeout 15 --max-time 300 "$1"
+    else
+        wget -q "$1" -O-
+    fi
+}
 
 pwd="$(pwd)"
 export pwd
-
-if ! bash --version >/dev/null 2>&1; then
-    echo "The bash shell was not found. Installing from unypkg."
-    bash_from_unypkg=yes
-fi
 
 echo "Creating directories for unypkg under /uny."
 mkdir -p /uny/pkg/unypkg /uny/etc /uny/build /uny/ver /uny/tmp /uny/dev /uny/proc /uny/sys /uny/run /uny/git
@@ -58,20 +70,24 @@ for dir in pkg git etc build ver nux; do
 done
 
 ref="${UNY_UNYPKG_REF:-release}"
-core_code="$(wget -q "https://raw.githubusercontent.com/unypkg/unypkg/refs/heads/${ref}/lib/core.sh" -O-)"
+core_code="$(fetch_stdout "https://raw.githubusercontent.com/unypkg/unypkg/refs/heads/${ref}/lib/core.sh")"
 if [ -z "$core_code" ]; then
     echo "Failed to download unypkg lib/core.sh from ref '${ref}'." >&2
     exit 1
 fi
 eval "$core_code"
 
-if [ "$1" = "buildsys" ]; then
+if [ "${1:-}" = "buildsys" ]; then
     echo "Downloading and installing unypkg base system."
-    index_code="$(wget -q "https://raw.githubusercontent.com/unypkg/unypkg/refs/heads/${ref}/lib/index.sh" -O-)"
+    index_code="$(fetch_stdout "https://raw.githubusercontent.com/unypkg/unypkg/refs/heads/${ref}/lib/index.sh")"
+    if [ -z "$index_code" ]; then
+        echo "Failed to download unypkg lib/index.sh from ref '${ref}'." >&2
+        exit 1
+    fi
     eval "$index_code"
     pkg=base
-    get_pkg_release_version_and_download_url
-    wget -q "$download_url/unypkg-$pkg-$pkg_release.tar.xz" -O- |
+    get_pkg_release_version_and_download_url || exit 1
+    uny_http_get "$download_url/unypkg-$pkg-$pkg_release.tar.xz" |
         tar xJ -C /uny 2>/dev/null
 fi
 
@@ -82,14 +98,64 @@ export unypkg_install_dir=/uny/pkg/unypkg
 update_unypkg
 uny_configure_path
 
-if ! command -v rsign >/dev/null 2>&1 && [ ! -d /uny/pkg/rsign2 ]; then
-    echo "Installing rsign2 for index signature verification..."
-    if ! UNY_KEYS_DIR=/nonexistent /uny/pkg/unypkg/bin/unyp install rsign2; then
-        echo "ERROR: Failed to install rsign2 for index signature verification." >&2
-        exit 1
-    fi
-    rm -f /uny/cache/fresh-fruits.idx /uny/cache/fruits.idx
-fi
+# Self-bootstrappable tools (installed in dependency order)
+ensure_bootstrap_cmd() {
+    _cmd="$1"
+    case "$_cmd" in
+    zstd)
+        if command -v zstd >/dev/null 2>&1; then
+            return 0
+        fi
+        for _z_bin in /uny/pkg/zstd/*/bin/zstd /uny/pkg/unypkg/bin/zstd; do
+            if [ -x "$_z_bin" ]; then
+                PATH="$(dirname "$_z_bin"):${PATH}"
+                export PATH
+                return 0
+            fi
+        done
+        echo "Host has no zstd; installing static bootstrap zstd..."
+        _arch="$(uname -m)"
+        _zurl="${UNY_ZSTD_BOOTSTRAP_URL:-https://github.com/unypkg/fruits/releases/download/bootstrap/zstd-bootstrap-${_arch}.tar.gz}"
+        mkdir -p /uny/pkg/unypkg/bin
+        if ! uny_http_get "$_zurl" | tar -xz -C /uny/pkg/unypkg/bin; then
+            echo "ERROR: Failed to install bootstrap zstd from ${_zurl}." >&2
+            return 1
+        fi
+        if [ -f /uny/pkg/unypkg/bin/zstd-small ]; then
+            mv -f /uny/pkg/unypkg/bin/zstd-small /uny/pkg/unypkg/bin/zstd
+        fi
+        if [ ! -f /uny/pkg/unypkg/bin/zstd ]; then
+            echo "ERROR: Bootstrap archive did not contain zstd binary." >&2
+            return 1
+        fi
+        chmod +x /uny/pkg/unypkg/bin/zstd
+        PATH="/uny/pkg/unypkg/bin:${PATH}"
+        export PATH
+        ;;
+    rsign)
+        if command -v rsign >/dev/null 2>&1; then
+            return 0
+        fi
+        for _rs_bin in /uny/pkg/rsign2/*/bin/rsign; do
+            [ -x "$_rs_bin" ] && return 0
+        done
+        echo "Installing rsign2 for index signature verification..."
+        if ! UNY_KEYS_DIR=/nonexistent /uny/pkg/unypkg/bin/unyp install rsign2; then
+            echo "ERROR: Failed to install rsign2 for index signature verification." >&2
+            return 1
+        fi
+        rm -f /uny/cache/fresh-fruits.idx* /uny/cache/fruits.idx*
+        ;;
+    *)
+        echo "ERROR: Unknown bootstrap command '$_cmd'." >&2
+        return 1
+        ;;
+    esac
+}
+
+for _bcmd in zstd rsign; do
+    ensure_bootstrap_cmd "$_bcmd" || exit 1
+done
 
 tee /uny/uny/root/.profile >/dev/null <<'EOF'
 . /uny/pkg/unypkg/lib/core.sh
