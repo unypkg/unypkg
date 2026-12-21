@@ -319,15 +319,19 @@ jobs:
                     mkdir -p /uny/pkg/zstd/1.5.7-1/bin
                     cp "$(command -v zstd)" /uny/pkg/zstd/1.5.7-1/bin/zstd
                     chmod +x /uny/pkg/zstd/1.5.7-1/bin/zstd
+                    _orig_zstd="$(command -v zstd)"
+                    mv "$_orig_zstd" "${_orig_zstd}.bak"
                     _found_z="$(PATH=/usr/bin:/bin sh -c ". /uny/pkg/unypkg/lib/core.sh && uny_find_zstd")"
-                    [ "$_found_z" = "/uny/pkg/zstd/1.5.7-1/bin/zstd" ] || { echo "ERROR: uny_find_zstd returned $_found_z" >&2; exit 1; }
+                    [ "$_found_z" = "/uny/pkg/zstd/1.5.7-1/bin/zstd" ] || { mv "${_orig_zstd}.bak" "$_orig_zstd"; echo "ERROR: uny_find_zstd returned $_found_z" >&2; exit 1; }
 
                     # 2. extract_fruit_archive extracts .tar.zst via BusyBox tar + uny_find_zstd -dc
                     mkdir -p /tmp/lugtest/src /tmp/lugtest/dst /uny/cache/pkg
                     echo "lug-extract-ok" >/tmp/lugtest/src/hello.txt
-                    tar --zstd -cf /uny/cache/pkg/lug-test.tar.zst -C /tmp/lugtest/src .
+                    "${_orig_zstd}.bak" -c /tmp/lugtest/src/hello.txt >/dev/null
+                    tar -cf - -C /tmp/lugtest/src . | "${_orig_zstd}.bak" -o /uny/cache/pkg/lug-test.tar.zst
                     PATH=/usr/bin:/bin sh -c ". /uny/pkg/unypkg/lib/core.sh && . /uny/pkg/unypkg/lib/install.sh && extract_fruit_archive lug-test.tar.zst /tmp/lugtest/dst"
                     grep -qx "lug-extract-ok" /tmp/lugtest/dst/hello.txt
+                    mv "${_orig_zstd}.bak" "$_orig_zstd"
 
                     # 3. ensure_lug_bootstrap fails cleanly on HTTP 404 without piping garbage to tar
                     _lug_404_rc=0
