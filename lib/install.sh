@@ -588,7 +588,8 @@ uny_render_progress_live() {
     done
 
     if [ -n "$_rpl_rows_file" ] && [ -s "$_rpl_rows_file" ]; then
-        _rpl_row_n="$(awk -v ofile="$_rpl_owners_file" -v rcount="$_rpl_root_count" '
+        _rpl_out_file="${_rpl_workdir}/.rpl_out"
+        awk -v ofile="$_rpl_owners_file" -v rcount="$_rpl_root_count" '
             BEGIN {
                 if (ofile != "" && ofile != "/dev/null") {
                     while ((getline oline < ofile) > 0) {
@@ -643,9 +644,14 @@ uny_render_progress_live() {
                     }
                 }
             }
-        ' "$_rpl_rows_file" | tee /dev/stdout | wc -l | tr -d '[:space:]')"
+        ' "$_rpl_rows_file" >"$_rpl_out_file"
+        cat "$_rpl_out_file"
+        _rpl_row_n="$(wc -l <"$_rpl_out_file" | tr -d '[:space:]')"
+        case "$_rpl_row_n" in
+        "" | *[!0-9]*) _rpl_row_n=0 ;;
+        esac
         _rpl_count=$((_rpl_count + _rpl_row_n))
-        rm -f "$_rpl_rows_file"
+        rm -f "$_rpl_rows_file" "$_rpl_out_file"
     fi
 
     _wp_last_lines="$_rpl_count"
