@@ -142,7 +142,41 @@ install_packages() {
         fi
     done <"$_ip_specs_file"
 
+    _ip_owners_file="${_ip_workdir}/owners"
+    : >"$_ip_owners_file"
     if [ -n "$_ip_roots" ]; then
+        # Build multi-owner map: <dep_pkg>\t<root1>,<root2>,... before deduplication
+        for _ip_one_root in $_ip_roots; do
+            _ip_one_pkg="${_ip_one_root%%/*}"
+            _ip_one_plan="$(uny_resolve_split_closure "$_idx_for_plan" "$_ip_one_root" 2>/dev/null || true)"
+            [ -n "$_ip_one_plan" ] || continue
+            printf '%s\n' "$_ip_one_plan" | awk -F'\t' -v root="$_ip_one_pkg" '
+                $1 != "" && $1 != root {
+                    print $1 "\t" root
+                }
+            ' >>"${_ip_owners_file}.raw"
+        done
+        if [ -s "${_ip_owners_file}.raw" ]; then
+            awk -F'\t' '
+                {
+                    if (!(($1 SUBSEP $2) in seen)) {
+                        seen[$1 SUBSEP $2] = 1
+                        if ($1 in owners) {
+                            owners[$1] = owners[$1] "," $2
+                        } else {
+                            owners[$1] = $2
+                            order[++n] = $1
+                        }
+                    }
+                }
+                END {
+                    for (i = 1; i <= n; i++) {
+                        print order[i] "\t" owners[order[i]]
+                    }
+                }
+            ' "${_ip_owners_file}.raw" >"$_ip_owners_file"
+            rm -f "${_ip_owners_file}.raw"
+        fi
         # shellcheck disable=SC2086
         if ! uny_resolve_split_closure "$_idx_for_plan" $_ip_roots >"$_ip_raw_plan" 2>/dev/null || [ ! -s "$_ip_raw_plan" ]; then
             # Fall back to legacy path for unindexed specs
@@ -192,7 +226,7 @@ install_packages() {
                 _ip_hdr_title="Installing packages:"
             fi
         fi
-        if ! uny_run_worker_pool "$_ip_jobs" "$_ip_workdir" "$_ip_units" "$_ip_main_label" "$_ip_hdr_title"; then
+        if ! uny_run_worker_pool "$_ip_jobs" "$_ip_workdir" "$_ip_units" "$_ip_main_label" "$_ip_hdr_title" "$_ip_owners_file" "$_ip_spec_count"; then
             echo "ERROR: Parallel package installation failed; aborting before activation and hooks." >&2
             rm -rf "$_ip_workdir"
             exit 1

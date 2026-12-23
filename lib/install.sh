@@ -545,7 +545,7 @@ uny_render_installed_tree() {
 
 # Render live fixed-height TTY progress block for active worker pool:
 #   Installing <roots> (<done>/<total>):
-#       <pkg>-<ver>:<splits>   <State>
+#       <pkg>-<ver>:<splits>   <State>   (<owner>|shared)
 # Updates _wp_last_lines so the caller can clear/redraw using ANSI cursor-up.
 uny_render_progress_live() {
     _rpl_workdir="$1"
@@ -555,6 +555,8 @@ uny_render_progress_live() {
     _rpl_header_title="${5:-Installing packages:}"
     _rpl_done="${6:-0}"
     _rpl_total="${7:-0}"
+    _rpl_owners_file="${8:-}"
+    _rpl_root_count="${9:-0}"
 
     if [ "$_rpl_prev_lines" -gt 0 ]; then
         printf '\033[%dA\033[J' "$_rpl_prev_lines"
@@ -586,9 +588,19 @@ uny_render_progress_live() {
     done
 
     if [ -n "$_rpl_rows_file" ] && [ -s "$_rpl_rows_file" ]; then
-        _rpl_row_n="$(awk '
+        _rpl_row_n="$(awk -v ofile="$_rpl_owners_file" -v rcount="$_rpl_root_count" '
+            BEGIN {
+                if (ofile != "" && ofile != "/dev/null") {
+                    while ((getline oline < ofile) > 0) {
+                        nt = split(oline, f, "\t")
+                        if (nt >= 2 && f[1] != "") {
+                            own[f[1]] = f[2]
+                        }
+                    }
+                    close(ofile)
+                }
+            }
             {
-                # Split on ": " into label and state (supports colons in pkg-ver:split)
                 pos = index($0, ": ")
                 if (pos > 0) {
                     lbl[++n] = substr($0, 1, pos - 1)
@@ -597,12 +609,34 @@ uny_render_progress_live() {
                     lbl[++n] = $0
                     st[n] = ""
                 }
+                # Determine optional owner tag: omit if rcount < 2 or unit is a root
+                tag[n] = ""
+                if (rcount + 0 >= 2) {
+                    base = lbl[n]
+                    sub(/:.*/, "", base)
+                    # Strip -<ver>-<rev> suffix (match first -[0-9])
+                    pkg = base
+                    if (match(base, /-[0-9]/)) {
+                        pkg = substr(base, 1, RSTART - 1)
+                    }
+                    if (pkg in own) {
+                        if (index(own[pkg], ",") > 0) {
+                            tag[n] = "(shared)"
+                        } else {
+                            tag[n] = "(" own[pkg] ")"
+                        }
+                    }
+                }
                 if (length(lbl[n]) > maxw) maxw = length(lbl[n])
+                if (length(st[n]) > maxs) maxs = length(st[n])
             }
             END {
                 if (maxw < 10) maxw = 10
+                if (maxs < 14) maxs = 14
                 for (i = 1; i <= n; i++) {
-                    if (st[i] != "") {
+                    if (st[i] != "" && tag[i] != "") {
+                        printf "    %-" (maxw + 3) "s%-" (maxs + 3) "s%s\n", lbl[i], st[i], tag[i]
+                    } else if (st[i] != "") {
                         printf "    %-" (maxw + 3) "s%s\n", lbl[i], st[i]
                     } else {
                         printf "    %s\n", lbl[i]
@@ -657,6 +691,8 @@ uny_run_worker_pool() {
     _wp_units="$3"
     _wp_main_label="${4:-}"
     _wp_header_title="${5:-Installing packages:}"
+    _wp_owners_file="${6:-}"
+    _wp_root_count="${7:-0}"
 
     [ -s "$_wp_units" ] || return 0
 
@@ -693,7 +729,7 @@ uny_run_worker_pool() {
 
     _wp_render_tty() {
         [ "$_wp_tty_mode" = "yes" ] || return 0
-        uny_render_progress_live "$_wp_workdir" "$_wp_active_map" "$_wp_main_label" "$_wp_last_lines" "$_wp_header_title" "$_wp_done_count" "$_wp_total_count"
+        uny_render_progress_live "$_wp_workdir" "$_wp_active_map" "$_wp_main_label" "$_wp_last_lines" "$_wp_header_title" "$_wp_done_count" "$_wp_total_count" "$_wp_owners_file" "$_wp_root_count"
     }
 
     _wp_clear_tty() {

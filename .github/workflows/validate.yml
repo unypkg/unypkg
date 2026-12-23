@@ -360,13 +360,16 @@ jobs:
                     ! grep -q ":run:lib" /tmp/treetest/out
                     ! grep -q "$(printf "\033")" /tmp/treetest/out
                     rm -rf /tmp/treetest
-                    # M4.9.11: Fixed-height live progress header (<done>/<total>) and column-aligned rows
+                    # M4.9.11: Fixed-height live progress header (<done>/<total>), aligned rows, and multi-owner tags
                     mkdir -p /tmp/livetest/state
                     printf "mariadb-12.3.4-12:run: Downloading...\n" >/tmp/livetest/state/1
                     printf "glibc-2.44-7:lib: Extracting...\n" >/tmp/livetest/state/2
-                    sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_render_progress_live /tmp/livetest \"1:100 2:101\" \"mariadb-12.3.4-12\" 0 \"Installing mariadb:\" 1 2" >/tmp/livetest/out
-                    grep -qx "Installing mariadb (1/2):" /tmp/livetest/out
+                    printf "liburing-2.15-8:lib: Verifying...\n" >/tmp/livetest/state/3
+                    printf "glibc\tmariadb,python\nliburing\tmariadb\n" >/tmp/livetest/owners
+                    sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_render_progress_live /tmp/livetest \"1:100 2:101 3:102\" \"\" 0 \"Installing mariadb, python:\" 1 3 /tmp/livetest/owners 2" >/tmp/livetest/out
+                    grep -qx "Installing mariadb, python (1/3):" /tmp/livetest/out
                     grep -q "^    mariadb-12.3.4-12:run  *Downloading\.\.\.$" /tmp/livetest/out
-                    grep -q "^    glibc-2.44-7:lib  *Extracting\.\.\.$" /tmp/livetest/out
+                    grep -q "^    glibc-2.44-7:lib  *Extracting\.\.\.  *(shared)$" /tmp/livetest/out
+                    grep -q "^    liburing-2.15-8:lib  *Verifying\.\.\.  *(mariadb)$" /tmp/livetest/out
                     rm -rf /tmp/livetest
                   '
