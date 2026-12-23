@@ -537,6 +537,8 @@ uny_render_installed_tree() {
 }
 
 # Render live multi-line TTY progress block for active worker pool.
+# Never indents the root package under itself: displays the root's own active split status
+# directly on the header line, and only indents dependency workers (unit_pkg != root_pkg).
 # Updates _wp_last_lines so the caller can clear/redraw using ANSI cursor-up.
 uny_render_progress_live() {
     _rpl_workdir="$1"
@@ -548,22 +550,45 @@ uny_render_progress_live() {
         printf '\033[%dA\033[J' "$_rpl_prev_lines"
     fi
 
+    _rpl_root_base="${_rpl_main_label%%:*}"
+    _rpl_header=""
+    _rpl_children=""
     _rpl_count=0
-    if [ -n "$_rpl_main_label" ]; then
-        printf '%s: Installing dependencies...\n' "$_rpl_main_label"
-        _rpl_count=1
-    fi
 
     for _rpl_pair in $_rpl_active_map; do
         _rpl_sid="${_rpl_pair%%:*}"
         if [ -s "${_rpl_workdir}/state/${_rpl_sid}" ]; then
             read -r _rpl_line <"${_rpl_workdir}/state/${_rpl_sid}" 2>/dev/null || _rpl_line=""
-            if [ -n "$_rpl_line" ]; then
-                printf '    %s\n' "$_rpl_line"
-                _rpl_count=$((_rpl_count + 1))
+            [ -n "$_rpl_line" ] || continue
+            if [ -n "$_rpl_root_base" ]; then
+                case "$_rpl_line" in
+                "${_rpl_root_base}:"* | "${_rpl_root_base} "*)
+                    [ -z "$_rpl_header" ] && _rpl_header="$_rpl_line"
+                    continue
+                    ;;
+                esac
             fi
+            _rpl_children="${_rpl_children}    ${_rpl_line}
+"
         fi
     done
+
+    if [ -n "$_rpl_main_label" ]; then
+        if [ -n "$_rpl_header" ]; then
+            printf '%s\n' "$_rpl_header"
+        elif [ -n "$_rpl_children" ]; then
+            printf '%s: Installing dependencies...\n' "$_rpl_main_label"
+        else
+            printf '%s: Done\n' "$_rpl_main_label"
+        fi
+        _rpl_count=1
+    fi
+
+    if [ -n "$_rpl_children" ]; then
+        printf '%s' "$_rpl_children"
+        _rpl_child_n="$(printf '%s' "$_rpl_children" | wc -l | tr -d '[:space:]')"
+        _rpl_count=$((_rpl_count + _rpl_child_n))
+    fi
 
     _wp_last_lines="$_rpl_count"
 }

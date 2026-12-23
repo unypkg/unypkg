@@ -360,4 +360,13 @@ jobs:
                     ! grep -q ":run:lib" /tmp/treetest/out
                     ! grep -q "$(printf "\033")" /tmp/treetest/out
                     rm -rf /tmp/treetest
+                    # M4.9.10: Live progress never indents root package under itself
+                    mkdir -p /tmp/livetest/state
+                    printf "mariadb-12.3.4-12:run: Downloading...\n" >/tmp/livetest/state/1
+                    printf "glibc-2.44-7:lib: Extracting...\n" >/tmp/livetest/state/2
+                    sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_render_progress_live /tmp/livetest \"1:100 2:101\" \"mariadb-12.3.4-12\" 0" >/tmp/livetest/out
+                    grep -qx "mariadb-12.3.4-12:run: Downloading..." /tmp/livetest/out
+                    grep -qx "    glibc-2.44-7:lib: Extracting..." /tmp/livetest/out
+                    ! grep -q "^    mariadb-12.3.4-12" /tmp/livetest/out
+                    rm -rf /tmp/livetest
                   '

@@ -1,8 +1,6 @@
 #!/usr/bin/env sh
 # shellcheck disable=1090,1091,2001,2034,2154
 
-[ "$(id -u)" != 0 ] && echo "Not root, you need to be root to run this script. Exiting." && exit 1
-
 unyp_dir="$(dirname "$(readlink -f "$0")")"
 unypkg_install_dir="$(
     cd "$unyp_dir/.." || exit 1
@@ -13,6 +11,21 @@ unypkg_install_dir="$(
 . "$unypkg_install_dir"/lib/core.sh
 . "$unypkg_install_dir"/lib/index.sh
 . "$unypkg_install_dir"/lib/install.sh
+
+uny_require_writable() {
+    _rw_cmd="$1"
+    if [ "$(id -u)" -eq 0 ]; then
+        return 0
+    fi
+    if [ -d /uny ] && [ -w /uny ]; then
+        return 0
+    fi
+    if [ ! -e /uny ] && [ -w / ]; then
+        return 0
+    fi
+    echo "ERROR: 'unyp ${_rw_cmd}' requires write access to /uny (run with sudo)." >&2
+    exit 1
+}
 
 install_packages() {
     _ip_jobs="${UNY_JOBS_CLI:-${UNY_JOBS:-}}"
@@ -176,6 +189,7 @@ install_packages() {
         fi
         if [ -s "$_ip_filtered_plan" ] && [ "${UNY_QUIET:-0}" != "1" ] && [ "${UNY_SUPPRESS_SUMMARY:-0}" != "1" ]; then
             uny_render_installed_tree "$_ip_root_pkgs_file" "$_ip_filtered_plan"
+            printf '\n'
         fi
     elif [ ! -s "$_ip_legacy_specs" ] && [ -s "$_ip_labels_file" ] && [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
         while IFS= read -r _ip_done_label; do
@@ -1034,21 +1048,31 @@ done
 
 case "${1:-}" in
 i | inst | install | si | sysi | sysinst | system-install)
+    _cmd_name="$1"
+    uny_require_writable "$_cmd_name"
     shift
     system_install_packages "$@"
     ;;
 sync)
+    _cmd_name="$1"
+    uny_require_writable "$_cmd_name"
     shift
     unyp_sync "$@"
     ;;
 rm | remove | uninstall)
+    _cmd_name="$1"
+    uny_require_writable "$_cmd_name"
     shift
     unyp_remove "$@"
     ;;
 s | se | search)
     shift
-    if [ "${UNY_OFFLINE:-0}" != "1" ]; then
-        uny_refresh_index >/dev/null 2>&1 && echo "Packages index was refreshed." || true
+    if [ "${UNY_OFFLINE:-0}" != "1" ] && [ -w /uny/cache ]; then
+        uny_refresh_index >/dev/null 2>&1 && [ "${_UNY_INDEX_CHANGED:-0}" = "1" ] && echo "Packages index was refreshed." || true
+    fi
+    if [ ! -s /uny/cache/fresh-fruits.idx ] && [ ! -s /uny/cache/fruits.idx ]; then
+        echo "ERROR: No local index found; run 'sudo unyp ref'." >&2
+        exit 1
     fi
     unyp_search "$@"
     ;;
@@ -1057,10 +1081,14 @@ info | show)
     unyp_info "$@"
     ;;
 rb | rollback)
+    _cmd_name="$1"
+    uny_require_writable "$_cmd_name"
     shift
     unyp_rollback "$@"
     ;;
 clean | gc | autoremove | ar)
+    _cmd_name="$1"
+    uny_require_writable "$_cmd_name"
     shift
     unyp_gc "$@"
     unyp_autoremove
@@ -1076,6 +1104,8 @@ l | ls | list)
     list_packages "$@"
     ;;
 ref | refresh | update-meta)
+    _cmd_name="$1"
+    uny_require_writable "$_cmd_name"
     shift
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -1097,6 +1127,8 @@ ref | refresh | update-meta)
     fi
     ;;
 u | up | upd | update | upg | upgr | upgrade)
+    _cmd_name="$1"
+    uny_require_writable "$_cmd_name"
     shift
     _upd_orig_args="$*"
     _upd_pkgs=""
@@ -1139,6 +1171,8 @@ u | up | upd | update | upg | upgr | upgrade)
     unyp_upgrade $_upd_pkgs
     ;;
 uu | upduny | update-unypkg)
+    _cmd_name="$1"
+    uny_require_writable "$_cmd_name"
     update_unypkg
     exit 0
     ;;
