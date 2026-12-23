@@ -558,21 +558,20 @@ uny_render_progress_live() {
     _rpl_owners_file="${8:-}"
     _rpl_root_count="${9:-0}"
 
-    if [ "$_rpl_prev_lines" -gt 0 ]; then
-        printf '\033[%dA\033[J' "$_rpl_prev_lines"
-    fi
-
     _rpl_hdr="${_rpl_header_title%:}"
     if [ "$_rpl_total" -gt 0 ]; then
         _rpl_hdr="${_rpl_hdr} (${_rpl_done}/${_rpl_total}):"
     else
         _rpl_hdr="${_rpl_hdr}:"
     fi
-    printf '%s\n' "$_rpl_hdr"
-    _rpl_count=1
 
+    _rpl_new_frame="${_rpl_workdir}/.rpl_new"
+    _rpl_prev_frame="${_rpl_workdir}/.rpl_prev"
+    _rpl_buf="${_rpl_workdir}/.rpl_buf"
     _rpl_rows_file="${_rpl_workdir}/.rpl_rows"
+    printf '%s\n' "$_rpl_hdr" >"$_rpl_new_frame"
     : >"$_rpl_rows_file" 2>/dev/null || _rpl_rows_file=""
+
     for _rpl_pair in $_rpl_active_map; do
         _rpl_sid="${_rpl_pair%%:*}"
         if [ -s "${_rpl_workdir}/state/${_rpl_sid}" ]; then
@@ -581,14 +580,12 @@ uny_render_progress_live() {
             if [ -n "$_rpl_rows_file" ]; then
                 printf '%s\n' "$_rpl_line" >>"$_rpl_rows_file"
             else
-                printf '    %s\n' "$_rpl_line"
-                _rpl_count=$((_rpl_count + 1))
+                printf '    %s\n' "$_rpl_line" >>"$_rpl_new_frame"
             fi
         fi
     done
 
     if [ -n "$_rpl_rows_file" ] && [ -s "$_rpl_rows_file" ]; then
-        _rpl_out_file="${_rpl_workdir}/.rpl_out"
         awk -v ofile="$_rpl_owners_file" -v rcount="$_rpl_root_count" '
             BEGIN {
                 if (ofile != "" && ofile != "/dev/null") {
@@ -610,12 +607,10 @@ uny_render_progress_live() {
                     lbl[++n] = $0
                     st[n] = ""
                 }
-                # Determine optional owner tag: omit if rcount < 2 or unit is a root
                 tag[n] = ""
                 if (rcount + 0 >= 2) {
                     base = lbl[n]
                     sub(/:.*/, "", base)
-                    # Strip -<ver>-<rev> suffix (match first -[0-9])
                     pkg = base
                     if (match(base, /-[0-9]/)) {
                         pkg = substr(base, 1, RSTART - 1)
@@ -644,16 +639,39 @@ uny_render_progress_live() {
                     }
                 }
             }
-        ' "$_rpl_rows_file" >"$_rpl_out_file"
-        cat "$_rpl_out_file"
-        _rpl_row_n="$(wc -l <"$_rpl_out_file" | tr -d '[:space:]')"
-        case "$_rpl_row_n" in
-        "" | *[!0-9]*) _rpl_row_n=0 ;;
-        esac
-        _rpl_count=$((_rpl_count + _rpl_row_n))
-        rm -f "$_rpl_rows_file" "$_rpl_out_file"
+        ' "$_rpl_rows_file" >>"$_rpl_new_frame"
+        rm -f "$_rpl_rows_file"
     fi
 
+    # Skip redraw entirely when frame is unchanged
+    if [ "$_rpl_prev_lines" -gt 0 ] && [ -f "$_rpl_prev_frame" ] && cmp -s "$_rpl_new_frame" "$_rpl_prev_frame"; then
+        rm -f "$_rpl_new_frame"
+        return 0
+    fi
+
+    _rpl_count="$(wc -l <"$_rpl_new_frame" | tr -d '[:space:]')"
+    case "$_rpl_count" in
+    "" | *[!0-9]*) _rpl_count=1 ;;
+    esac
+
+    # Build atomic frame with synchronized output and per-line \033[K overwrite
+    {
+        printf '\033[?2026h'
+        if [ "$_rpl_prev_lines" -gt 0 ]; then
+            printf '\033[%dA' "$_rpl_prev_lines"
+        fi
+        while IFS= read -r _rpl_out_line; do
+            printf '%s\033[K\n' "$_rpl_out_line"
+        done <"$_rpl_new_frame"
+        if [ "$_rpl_count" -lt "$_rpl_prev_lines" ]; then
+            printf '\033[J'
+        fi
+        printf '\033[?2026l'
+    } >"$_rpl_buf"
+
+    cat "$_rpl_buf"
+    mv -f "$_rpl_new_frame" "$_rpl_prev_frame"
+    rm -f "$_rpl_buf"
     _wp_last_lines="$_rpl_count"
 }
 
@@ -806,7 +824,7 @@ uny_run_worker_pool() {
                 break
             fi
             if [ "$_wp_active_count" -ge "$_wp_jobs" ]; then
-                sleep 0.05 2>/dev/null || sleep 1
+                sleep 0.1 2>/dev/null || sleep 1
             fi
         done
         if [ "$_wp_failed" -ne 0 ] || [ "$_wp_interrupted" -ne 0 ]; then
@@ -831,7 +849,7 @@ uny_run_worker_pool() {
         _wp_reap_done
         _wp_render_tty
         if [ "$_wp_active_count" -gt 0 ]; then
-            sleep 0.05 2>/dev/null || sleep 1
+            sleep 0.1 2>/dev/null || sleep 1
         fi
     done
 
