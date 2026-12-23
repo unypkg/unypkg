@@ -440,29 +440,20 @@ uny_worker_install_unit() {
     return 0
 }
 
-# Render final installed package tree grouped by requested top-level package,
-# using :lib+run split syntax and column-aligned versions.
-# Args: <roots_file> (<pkg>\t<ver>) <plan_file> (<pkg>\t<ver>\t<split>[\t<url>]) [deps_map_file] (<root_pkg>\t<dep_pkg>)
+# Render final installed package summary with flat indented dependency block:
+#   unypkg installed (<N>):
+#       <pkg>:<splits>   <ver>
+#
+#   Dependencies installed (<M>):
+#       <dep1>:<splits> <dep2>:<splits> ... (wrapped at ~90 cols, sorted)
+#
+# Args: <roots_file> (<pkg>\t<ver>) <plan_file> (<pkg>\t<ver>\t<split>[\t<url>])
 uny_render_installed_tree() {
     _rit_roots="$1"
     _rit_plan="$2"
-    _rit_map="${3:-/dev/null}"
     [ -s "$_rit_plan" ] || return 0
 
-    awk -F'\t' -v mapfile="$_rit_map" '
-        BEGIN {
-            if (mapfile != "" && mapfile != "/dev/null") {
-                while ((getline line < mapfile) > 0) {
-                    n = split(line, f, "\t")
-                    if (n >= 2 && f[1] != "" && f[2] != "") {
-                        if (!(f[2] in owner)) {
-                            owner[f[2]] = f[1]
-                        }
-                    }
-                }
-                close(mapfile)
-            }
-        }
+    awk -F'\t' '
         NR == FNR {
             if ($1 != "" && $2 != "") {
                 key = $1 "-" $2
@@ -494,45 +485,59 @@ uny_render_installed_tree() {
             }
         }
         END {
-            print "unypkg installed:"
+            # Collect displayed roots
+            n_shown = 0
             max_w = 0
             for (i = 1; i <= n_roots; i++) {
                 rk = root_order[i]
                 if (!(rk in splits)) continue
+                shown[++n_shown] = rk
                 lbl = root_pkg[rk] ":" splits[rk]
                 if (length(lbl) > max_w) max_w = length(lbl)
             }
             if (max_w < 10) max_w = 10
             pad_w = max_w + 3
 
-            shown_root = 0
-            for (i = 1; i <= n_roots; i++) {
-                rk = root_order[i]
-                if (!(rk in splits)) continue
-                shown_root++
-                lbl = root_pkg[rk] ":" splits[rk]
-                printf "    %-" pad_w "s%s\n", lbl, root_ver[rk]
-                dline = ""
-                for (j = 1; j <= n_deps; j++) {
-                    dk = dep_order[j]
-                    dp = pkg_of[dk]
-                    if ((dp in owner && owner[dp] == root_pkg[rk]) || (!(dp in owner) && shown_root == 1)) {
-                        entry = dk ":" splits[dk]
-                        dline = (dline == "" ? entry : dline " " entry)
-                    }
-                }
-                if (dline != "") {
-                    printf "        + %s\n", dline
+            if (n_shown > 0) {
+                printf "unypkg installed (%d):\n", n_shown
+                for (i = 1; i <= n_shown; i++) {
+                    rk = shown[i]
+                    lbl = root_pkg[rk] ":" splits[rk]
+                    printf "    %-" pad_w "s%s\n", lbl, root_ver[rk]
                 }
             }
-            if (shown_root == 0 && n_deps > 0) {
-                dline = ""
-                for (j = 1; j <= n_deps; j++) {
-                    dk = dep_order[j]
-                    entry = dk ":" splits[dk]
-                    dline = (dline == "" ? entry : dline " " entry)
+
+            if (n_deps > 0) {
+                # Build formatted dep entries and insertion-sort alphabetically
+                for (i = 1; i <= n_deps; i++) {
+                    dk = dep_order[i]
+                    deps[i] = dk ":" splits[dk]
                 }
-                printf "    + %s\n", dline
+                for (i = 2; i <= n_deps; i++) {
+                    tmp = deps[i]
+                    j = i - 1
+                    while (j >= 1 && deps[j] > tmp) {
+                        deps[j + 1] = deps[j]
+                        j--
+                    }
+                    deps[j + 1] = tmp
+                }
+
+                if (n_shown > 0) print ""
+                printf "Dependencies installed (%d):\n", n_deps
+                line = "    "
+                for (i = 1; i <= n_deps; i++) {
+                    entry = deps[i]
+                    if (line == "    ") {
+                        line = line entry
+                    } else if (length(line) + 1 + length(entry) <= 90) {
+                        line = line " " entry
+                    } else {
+                        print line
+                        line = "    " entry
+                    }
+                }
+                if (line != "    ") print line
             }
         }
     ' "$_rit_roots" "$_rit_plan"

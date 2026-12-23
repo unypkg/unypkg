@@ -172,14 +172,17 @@ uny_fetch_index_file() {
         fi
     fi
 
+    chmod 0644 "$tmp_idx" 2>/dev/null || true
     mv -f "$tmp_idx" "$idx_dest"
     if [ -s "$tmp_sig" ]; then
+        chmod 0644 "$tmp_sig" 2>/dev/null || true
         mv -f "$tmp_sig" "${idx_dest}.minisig"
     else
         rm -f "$tmp_sig"
     fi
     if [ -n "$_new_etag" ]; then
         printf '%s\n' "$_new_etag" >"$etag_file"
+        chmod 0644 "$etag_file" 2>/dev/null || true
     fi
     return 0
 }
