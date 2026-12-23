@@ -505,16 +505,18 @@ uny_render_installed_tree() {
             if (max_w < 10) max_w = 10
             pad_w = max_w + 3
 
+            shown_root = 0
             for (i = 1; i <= n_roots; i++) {
                 rk = root_order[i]
                 if (!(rk in splits)) continue
+                shown_root++
                 lbl = root_pkg[rk] ":" splits[rk]
                 printf "    %-" pad_w "s%s\n", lbl, root_ver[rk]
                 dline = ""
                 for (j = 1; j <= n_deps; j++) {
                     dk = dep_order[j]
                     dp = pkg_of[dk]
-                    if ((dp in owner && owner[dp] == root_pkg[rk]) || (!(dp in owner) && i == 1)) {
+                    if ((dp in owner && owner[dp] == root_pkg[rk]) || (!(dp in owner) && shown_root == 1)) {
                         entry = dk ":" splits[dk]
                         dline = (dline == "" ? entry : dline " " entry)
                     }
@@ -523,7 +525,7 @@ uny_render_installed_tree() {
                     printf "        + %s\n", dline
                 }
             }
-            if (n_roots == 0 && n_deps > 0) {
+            if (shown_root == 0 && n_deps > 0) {
                 dline = ""
                 for (j = 1; j <= n_deps; j++) {
                     dk = dep_order[j]
