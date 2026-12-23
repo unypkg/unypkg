@@ -1088,6 +1088,8 @@ ref | refresh | update-meta)
     done
     if uny_refresh_index; then
         echo "Packages index was refreshed."
+    else
+        echo "Packages index is up to date."
     fi
     ;;
 u | up | upd | update | upg | upgr | upgrade)
@@ -1113,11 +1115,16 @@ u | up | upd | update | upg | upgr | upgrade)
             echo "unypkg was updated."
             _UNY_SKIP_SELF_UPDATE=1 exec "$0" update $_upd_orig_args
             ;;
+        *)
+            echo "unypkg is up to date."
+            ;;
         esac
     fi
     if [ "${UNY_OFFLINE:-0}" != "1" ]; then
         if uny_refresh_index; then
             echo "Packages index was refreshed."
+        else
+            echo "Packages index is up to date."
         fi
     fi
     # shellcheck disable=SC2086
