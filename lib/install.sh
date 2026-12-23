@@ -129,10 +129,12 @@ extract_fruit_archive() {
     fi
     fetch_cached_fruit "$_efa_asset" || return 1
     if [ -n "${UNY_STATE_FILE:-}" ]; then
+        rm -f "${UNY_STATE_FILE}.hdr"
         printf '%s: Verifying...\n' "${_dl_prefix:-${pkg}-${pkgver}}" >"${UNY_STATE_FILE}.tmp" && mv -f "${UNY_STATE_FILE}.tmp" "$UNY_STATE_FILE"
     fi
     verify_cached_fruit "$_efa_asset" || return 1
     if [ -n "${UNY_STATE_FILE:-}" ]; then
+        rm -f "${UNY_STATE_FILE}.hdr"
         printf '%s: Extracting...\n' "${_dl_prefix:-${pkg}-${pkgver}}" >"${UNY_STATE_FILE}.tmp" && mv -f "${UNY_STATE_FILE}.tmp" "$UNY_STATE_FILE"
     elif [ "${UNY_QUIET:-0}" != "1" ] && [ -t 1 ] && [ "${TERM:-}" != "dumb" ] && [ -n "${_dl_prefix:-}" ]; then
         if [ -n "${UNY_TTY_MAIN_LABEL:-}" ] && [ "$_dl_prefix" != "$UNY_TTY_MAIN_LABEL" ]; then
@@ -435,6 +437,7 @@ uny_worker_install_unit() {
         extract_split_fruit "$_w_pkg" "$_w_ver" "$_w_sp" "$_w_url" || return 1
     done
     if [ -n "${UNY_STATE_FILE:-}" ]; then
+        rm -f "${UNY_STATE_FILE}.hdr"
         printf '%s-%s: Done\n' "$_w_pkg" "$_w_ver" >"${UNY_STATE_FILE}.tmp" && mv -f "${UNY_STATE_FILE}.tmp" "$UNY_STATE_FILE"
     fi
     return 0
@@ -543,8 +546,93 @@ uny_render_installed_tree() {
     ' "$_rit_roots" "$_rit_plan"
 }
 
+# Render a fixed-width progress bar (UTF-8 block chars or ASCII fallback).
+uny_format_progress_bar() {
+    _fpb_pct="${1:-0}"
+    _fpb_width="${2:-24}"
+
+    case "$_fpb_pct" in
+    '' | *[!0-9]*) _fpb_pct=0 ;;
+    esac
+    if [ "$_fpb_pct" -gt 100 ]; then
+        _fpb_pct=100
+    fi
+
+    case "$_fpb_width" in
+    '' | *[!0-9]*) _fpb_width=24 ;;
+    esac
+
+    _fpb_filled=$((_fpb_pct * _fpb_width / 100))
+    if [ "$_fpb_filled" -lt 0 ]; then
+        _fpb_filled=0
+    fi
+    if [ "$_fpb_filled" -gt "$_fpb_width" ]; then
+        _fpb_filled="$_fpb_width"
+    fi
+    _fpb_empty=$((_fpb_width - _fpb_filled))
+
+    _fpb_loc="${LC_ALL:-${LC_CTYPE:-${LANG:-}}}"
+    _fpb_chf='#'
+    _fpb_che='-'
+    case "$_fpb_loc" in
+    *UTF-8* | *utf8*)
+        if [ "${TERM:-}" != "linux" ]; then
+            _fpb_chf='█'
+            _fpb_che='░'
+        fi
+        ;;
+    esac
+
+    _fpb_bar=''
+    _fpb_i=0
+    while [ "$_fpb_i" -lt "$_fpb_filled" ]; do
+        _fpb_bar="${_fpb_bar}${_fpb_chf}"
+        _fpb_i=$((_fpb_i + 1))
+    done
+    _fpb_i=0
+    while [ "$_fpb_i" -lt "$_fpb_empty" ]; do
+        _fpb_bar="${_fpb_bar}${_fpb_che}"
+        _fpb_i=$((_fpb_i + 1))
+    done
+
+    printf '%s' "$_fpb_bar"
+}
+
+# Format byte count compactly for slow-download progress display.
+uny_fmt_bytes_pair() {
+    _fb_cur="${1:-0}"
+    _fb_tot="${2:-0}"
+    awk -v cur="$_fb_cur" -v tot="$_fb_tot" '
+        function fmt_one(b, u) {
+            if (u == "M") return sprintf("%.1f", b / 1048576)
+            if (u == "K") return sprintf("%d", int(b / 1024 + 0.5))
+            return sprintf("%d", int(b))
+        }
+        function unit_of(b) {
+            if (b >= 1048576) return "M"
+            if (b >= 1024) return "K"
+            return "B"
+        }
+        BEGIN {
+            if (tot + 0 > 0) {
+                ut = unit_of(tot)
+                uc = unit_of(cur)
+                if (uc == ut) {
+                    print fmt_one(cur, ut) "/" fmt_one(tot, ut) ut
+                } else {
+                    print fmt_one(cur, uc) uc "/" fmt_one(tot, ut) ut
+                }
+            } else {
+                uc = unit_of(cur)
+                print fmt_one(cur, uc) uc
+            }
+        }
+    '
+}
+
 # Render live fixed-height TTY progress block for active worker pool:
-#   Installing <roots> (<done>/<total>):
+#   Installing <roots>:
+#   [████████████░░░░░░░░░░░░]  48% (14/36)
 #       <pkg>-<ver>:<splits>   <State>   (<owner>|shared)
 # Updates _wp_last_lines so the caller can clear/redraw using ANSI cursor-up.
 uny_render_progress_live() {
@@ -558,32 +646,135 @@ uny_render_progress_live() {
     _rpl_owners_file="${8:-}"
     _rpl_root_count="${9:-0}"
 
+    case "$_rpl_prev_lines" in
+    '' | *[!0-9]*) _rpl_prev_lines=0 ;;
+    esac
+    case "$_rpl_done" in
+    '' | *[!0-9]*) _rpl_done=0 ;;
+    esac
+    case "$_rpl_total" in
+    '' | *[!0-9]*) _rpl_total=0 ;;
+    esac
+
+    _rpl_now_epoch="$(date +%s 2>/dev/null || echo 0)"
+    case "$_rpl_now_epoch" in
+    '' | *[!0-9]*) _rpl_now_epoch=0 ;;
+    esac
+    _rpl_tab="$(printf '\t')"
+
     _rpl_hdr="${_rpl_header_title%:}"
-    if [ "$_rpl_total" -gt 0 ]; then
-        _rpl_hdr="${_rpl_hdr} (${_rpl_done}/${_rpl_total}):"
-    else
-        _rpl_hdr="${_rpl_hdr}:"
-    fi
+    _rpl_hdr="${_rpl_hdr}:"
 
     _rpl_new_frame="${_rpl_workdir}/.rpl_new"
     _rpl_prev_frame="${_rpl_workdir}/.rpl_prev"
     _rpl_buf="${_rpl_workdir}/.rpl_buf"
     _rpl_rows_file="${_rpl_workdir}/.rpl_rows"
-    printf '%s\n' "$_rpl_hdr" >"$_rpl_new_frame"
     : >"$_rpl_rows_file" 2>/dev/null || _rpl_rows_file=""
 
+    _rpl_sum_active=0
     for _rpl_pair in $_rpl_active_map; do
         _rpl_sid="${_rpl_pair%%:*}"
         if [ -s "${_rpl_workdir}/state/${_rpl_sid}" ]; then
             read -r _rpl_line <"${_rpl_workdir}/state/${_rpl_sid}" 2>/dev/null || _rpl_line=""
             [ -n "$_rpl_line" ] || continue
+
+            case "$_rpl_line" in
+            *": "*)
+                _rpl_lbl="${_rpl_line%%: *}"
+                _rpl_st="${_rpl_line#*: }"
+                ;;
+            *)
+                _rpl_lbl="$_rpl_line"
+                _rpl_st=""
+                ;;
+            esac
+
+            _rpl_score=0
+            _rpl_disp="$_rpl_st"
+            case "$_rpl_st" in
+            "Downloading${_rpl_tab}"*)
+                _rpl_meta="${_rpl_st#Downloading"${_rpl_tab}"}"
+                _rpl_tmp_file="${_rpl_meta%%"${_rpl_tab}"*}"
+                _rpl_meta="${_rpl_meta#*"${_rpl_tab}"}"
+                _rpl_hdr_file="${_rpl_meta%%"${_rpl_tab}"*}"
+                _rpl_start_epoch="${_rpl_meta#*"${_rpl_tab}"}"
+                case "$_rpl_start_epoch" in
+                '' | *[!0-9]*) _rpl_start_epoch=0 ;;
+                esac
+
+                _rpl_dl_bytes=0
+                if [ -n "$_rpl_tmp_file" ] && [ -e "$_rpl_tmp_file" ]; then
+                    _rpl_dl_bytes="$(ls -ln "$_rpl_tmp_file" 2>/dev/null | awk '{print $5+0}')"
+                    case "$_rpl_dl_bytes" in
+                    '' | *[!0-9]*) _rpl_dl_bytes=0 ;;
+                    esac
+                fi
+
+                _rpl_tot_bytes=0
+                if [ -n "$_rpl_hdr_file" ] && [ -r "$_rpl_hdr_file" ]; then
+                    _rpl_tot_bytes="$(awk 'tolower($1)=="content-length:" { sub(/\r$/, "", $2); n=$2+0 } END { print n+0 }' "$_rpl_hdr_file" 2>/dev/null || echo 0)"
+                    case "$_rpl_tot_bytes" in
+                    '' | *[!0-9]*) _rpl_tot_bytes=0 ;;
+                    esac
+                fi
+
+                if [ "$_rpl_tot_bytes" -gt 0 ]; then
+                    _rpl_score=$((_rpl_dl_bytes * 60 / _rpl_tot_bytes))
+                    [ "$_rpl_score" -gt 60 ] && _rpl_score=60
+                else
+                    _rpl_score=20
+                fi
+
+                _rpl_elapsed=$((_rpl_now_epoch - _rpl_start_epoch))
+                if [ "$_rpl_elapsed" -ge 2 ] && [ "$_rpl_tot_bytes" -gt 0 ]; then
+                    _rpl_dl_pct=$((_rpl_dl_bytes * 100 / _rpl_tot_bytes))
+                    [ "$_rpl_dl_pct" -gt 100 ] && _rpl_dl_pct=100
+                    _rpl_mini_bar="$(uny_format_progress_bar "$_rpl_dl_pct" 8)"
+                    _rpl_sz_str="$(uny_fmt_bytes_pair "$_rpl_dl_bytes" "$_rpl_tot_bytes")"
+                    _rpl_disp="$(printf '[%s] %2d%% %s' "$_rpl_mini_bar" "$_rpl_dl_pct" "$_rpl_sz_str")"
+                elif [ "$_rpl_elapsed" -ge 2 ] && [ "$_rpl_dl_bytes" -gt 0 ]; then
+                    _rpl_sz_str="$(uny_fmt_bytes_pair "$_rpl_dl_bytes" 0)"
+                    _rpl_disp="Downloading ${_rpl_sz_str}"
+                else
+                    _rpl_disp="Downloading..."
+                fi
+                ;;
+            "Downloading...")
+                _rpl_score=20
+                ;;
+            "Verifying...")
+                _rpl_score=70
+                ;;
+            "Extracting...")
+                _rpl_score=85
+                ;;
+            "Done")
+                _rpl_score=100
+                ;;
+            esac
+
+            _rpl_sum_active=$((_rpl_sum_active + _rpl_score))
             if [ -n "$_rpl_rows_file" ]; then
-                printf '%s\n' "$_rpl_line" >>"$_rpl_rows_file"
-            else
-                printf '    %s\n' "$_rpl_line" >>"$_rpl_new_frame"
+                printf '%s: %s\n' "$_rpl_lbl" "$_rpl_disp" >>"$_rpl_rows_file"
             fi
         fi
     done
+
+    if [ "$_rpl_total" -gt 0 ]; then
+        if [ "$_rpl_done" -ge "$_rpl_total" ]; then
+            _rpl_pct=100
+        else
+            _rpl_pct=$(((_rpl_done * 100 + _rpl_sum_active) / _rpl_total))
+            [ "$_rpl_pct" -gt 100 ] && _rpl_pct=100
+            [ "$_rpl_pct" -lt 0 ] && _rpl_pct=0
+        fi
+    else
+        _rpl_pct=100
+    fi
+
+    _rpl_main_bar="$(uny_format_progress_bar "$_rpl_pct" 24)"
+    printf '%s\n' "$_rpl_hdr" >"$_rpl_new_frame"
+    printf '[%s] %3d%% (%d/%d)\n' "$_rpl_main_bar" "$_rpl_pct" "$_rpl_done" "$_rpl_total" >>"$_rpl_new_frame"
 
     if [ -n "$_rpl_rows_file" ] && [ -s "$_rpl_rows_file" ]; then
         awk -v ofile="$_rpl_owners_file" -v rcount="$_rpl_root_count" '

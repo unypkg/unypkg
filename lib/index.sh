@@ -503,13 +503,24 @@ fetch_cached_fruit() {
     if [ ! -s "$cache_file" ]; then
         _fc_max=3
         _fc_try=1
+        _fc_hdr=""
+        if [ -n "${UNY_STATE_FILE:-}" ]; then
+            _fc_hdr="${UNY_STATE_FILE}.hdr"
+        fi
         while [ "$_fc_try" -le "$_fc_max" ]; do
             tmp_dl="$(mktemp "${cache_file}.tmp.XXXXXX")" || tmp_dl="${cache_file}.tmp.$$.${_fc_try}"
-            if uny_http_get "${download_url}/${asset_name}" "$tmp_dl" 2>/dev/null && [ -s "$tmp_dl" ]; then
+            if [ -n "${UNY_STATE_FILE:-}" ]; then
+                rm -f "$_fc_hdr"
+                _fc_start="$(date +%s 2>/dev/null || echo 0)"
+                printf '%s: Downloading\t%s\t%s\t%s\n' "${_dl_prefix:-${pkg}-${pkgver}}" "$tmp_dl" "$_fc_hdr" "$_fc_start" >"${UNY_STATE_FILE}.tmp" && mv -f "${UNY_STATE_FILE}.tmp" "$UNY_STATE_FILE"
+            fi
+            if uny_http_get "${download_url}/${asset_name}" "$tmp_dl" "$_fc_hdr" 2>/dev/null && [ -s "$tmp_dl" ]; then
                 mv -f "$tmp_dl" "$cache_file"
+                [ -n "$_fc_hdr" ] && rm -f "$_fc_hdr"
                 return 0
             fi
             rm -f "$tmp_dl"
+            [ -n "$_fc_hdr" ] && rm -f "$_fc_hdr"
             if [ "$_fc_try" -lt "$_fc_max" ]; then
                 sleep $((_fc_try * 2))
             fi

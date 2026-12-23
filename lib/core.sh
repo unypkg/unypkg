@@ -192,10 +192,15 @@ uny_materialize_generation() {
 uny_http_get() {
     _http_url="$1"
     _http_dest="${2:-}"
+    _http_hdr="${3:-}"
     _curl_bin="$(uny_find_curl 2>/dev/null || true)"
     if [ -n "$_curl_bin" ]; then
         if [ -n "$_http_dest" ] && [ "$_http_dest" != "-" ]; then
-            "$_curl_bin" -fsSL --connect-timeout 15 --max-time 300 "$_http_url" -o "$_http_dest"
+            if [ -n "$_http_hdr" ]; then
+                "$_curl_bin" -fsSL --connect-timeout 15 --max-time 300 -D "$_http_hdr" "$_http_url" -o "$_http_dest"
+            else
+                "$_curl_bin" -fsSL --connect-timeout 15 --max-time 300 "$_http_url" -o "$_http_dest"
+            fi
         else
             "$_curl_bin" -fsSL --connect-timeout 15 --max-time 300 "$_http_url"
         fi

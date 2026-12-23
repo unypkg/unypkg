@@ -360,16 +360,61 @@ jobs:
                     ! grep -q ":run:lib" /tmp/treetest/out
                     ! grep -q "$(printf "\033")" /tmp/treetest/out
                     rm -rf /tmp/treetest
-                    # M4.9.11: Fixed-height live progress header (<done>/<total>), aligned rows, and multi-owner tags
+                    # M4.9.11/4.9.12: Fixed-height live progress bar, aligned rows, and multi-owner tags
                     mkdir -p /tmp/livetest/state
                     printf "mariadb-12.3.4-12:run: Downloading...\n" >/tmp/livetest/state/1
                     printf "glibc-2.44-7:lib: Extracting...\n" >/tmp/livetest/state/2
                     printf "liburing-2.15-8:lib: Verifying...\n" >/tmp/livetest/state/3
                     printf "glibc\tmariadb,python\nliburing\tmariadb\n" >/tmp/livetest/owners
-                    sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_render_progress_live /tmp/livetest \"1:100 2:101 3:102\" \"\" 0 \"Installing mariadb, python:\" 1 3 /tmp/livetest/owners 2" >/tmp/livetest/out
-                    grep -qx "Installing mariadb, python (1/3):" /tmp/livetest/out
-                    grep -q "^    mariadb-12.3.4-12:run  *Downloading\.\.\.$" /tmp/livetest/out
-                    grep -q "^    glibc-2.44-7:lib  *Extracting\.\.\.  *(shared)$" /tmp/livetest/out
-                    grep -q "^    liburing-2.15-8:lib  *Verifying\.\.\.  *(mariadb)$" /tmp/livetest/out
+                    LC_ALL=C TERM=dumb sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_render_progress_live /tmp/livetest \"1:100 2:101 3:102\" \"\" 0 \"Installing mariadb, python:\" 1 3 /tmp/livetest/owners 2" >/tmp/livetest/out
+                    grep -q "Installing mariadb, python:" /tmp/livetest/out
+                    grep -q "\[#####################---\]  91% (1/3)" /tmp/livetest/out
+                    grep -q "^    mariadb-12.3.4-12:run  *Downloading\.\.\." /tmp/livetest/out
+                    grep -q "^    glibc-2.44-7:lib  *Extracting\.\.\.  *(shared)" /tmp/livetest/out
+                    grep -q "^    liburing-2.15-8:lib  *Verifying\.\.\.  *(mariadb)" /tmp/livetest/out
                     rm -rf /tmp/livetest
+
+                    # M4.9.12: Progress bar UTF-8/ASCII, 0..100 weighting, and slow-download expansion
+                    mkdir -p /tmp/m4912/state
+                    [ "$(LC_ALL=C.UTF-8 TERM=xterm-256color sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_format_progress_bar 0 24")" = "░░░░░░░░░░░░░░░░░░░░░░░░" ]
+                    [ "$(LC_ALL=C.UTF-8 TERM=xterm-256color sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_format_progress_bar 50 24")" = "████████████░░░░░░░░░░░░" ]
+                    [ "$(LC_ALL=C.UTF-8 TERM=xterm-256color sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_format_progress_bar 100 24")" = "████████████████████████" ]
+                    [ "$(LC_ALL=C.UTF-8 TERM=xterm-256color sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_format_progress_bar 50 8")" = "████░░░░" ]
+                    [ "$(LC_ALL=C TERM=dumb sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_format_progress_bar 0 24")" = "------------------------" ]
+                    [ "$(LC_ALL=C TERM=dumb sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_format_progress_bar 50 24")" = "############------------" ]
+                    [ "$(LC_ALL=C TERM=dumb sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_format_progress_bar 100 24")" = "########################" ]
+                    [ "$(LC_ALL=C TERM=dumb sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_format_progress_bar 50 8")" = "####----" ]
+
+                    : >/tmp/m4912/dl.tmp
+                    printf "HTTP/1.1 302 Found\r\nContent-Length: 123\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n" >/tmp/m4912/dl.hdr
+                    _now="$(date +%s)"
+                    _old="$((_now - 5))"
+                    printf "bigpkg-1.0-1:run: Downloading\t/tmp/m4912/dl.tmp\t/tmp/m4912/dl.hdr\t%s\n" "$_now" >/tmp/m4912/state/1
+                    LC_ALL=C TERM=dumb sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_render_progress_live /tmp/m4912 \"1:100\" \"\" 0 \"Installing bigpkg:\" 0 1" >/tmp/m4912/out
+                    grep -q "\[------------------------\]   0% (0/1)" /tmp/m4912/out
+                    grep -q "Downloading\.\.\." /tmp/m4912/out
+
+                    dd if=/dev/zero of=/tmp/m4912/dl.tmp bs=1 count=500 2>/dev/null
+                    printf "bigpkg-1.0-1:run: Downloading\t/tmp/m4912/dl.tmp\t/tmp/m4912/dl.hdr\t%s\n" "$_old" >/tmp/m4912/state/1
+                    LC_ALL=C TERM=dumb sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_render_progress_live /tmp/m4912 \"1:100\" \"\" 0 \"Installing bigpkg:\" 0 1" >/tmp/m4912/out
+                    grep -q "\[#######-----------------\]  30% (0/1)" /tmp/m4912/out
+                    grep -q "\[####----\] 50% 500/1000B" /tmp/m4912/out
+
+                    printf "bigpkg-1.0-1:run: Verifying...\n" >/tmp/m4912/state/1
+                    LC_ALL=C TERM=dumb sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_render_progress_live /tmp/m4912 \"1:100\" \"\" 0 \"Installing bigpkg:\" 0 1" >/tmp/m4912/out
+                    grep -q "  70% (0/1)" /tmp/m4912/out
+
+                    printf "bigpkg-1.0-1:run: Extracting...\n" >/tmp/m4912/state/1
+                    LC_ALL=C TERM=dumb sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_render_progress_live /tmp/m4912 \"1:100\" \"\" 0 \"Installing bigpkg:\" 0 1" >/tmp/m4912/out
+                    grep -q "  85% (0/1)" /tmp/m4912/out
+
+                    LC_ALL=C TERM=dumb sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_render_progress_live /tmp/m4912 \"\" \"\" 0 \"Installing bigpkg:\" 1 1" >/tmp/m4912/out
+                    grep -q "\[########################\] 100% (1/1)" /tmp/m4912/out
+
+                    dd if=/dev/zero of=/tmp/m4912/dl2.tmp bs=1 count=2048 2>/dev/null
+                    printf "bigpkg-1.0-1:run: Downloading\t/tmp/m4912/dl2.tmp\t/tmp/m4912/missing.hdr\t%s\n" "$_old" >/tmp/m4912/state/1
+                    LC_ALL=C TERM=dumb sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_render_progress_live /tmp/m4912 \"1:100\" \"\" 0 \"Installing bigpkg:\" 0 1" >/tmp/m4912/out
+                    grep -q "  20% (0/1)" /tmp/m4912/out
+                    grep -q "Downloading 2K" /tmp/m4912/out
+                    rm -rf /tmp/m4912
                   '
