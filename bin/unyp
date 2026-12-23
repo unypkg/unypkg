@@ -109,8 +109,11 @@ install_packages() {
         fi
 
         if [ "${pkg_source_layout:-legacy}" = "fruits" ] && [ -z "${pkg_subpath:-}" ] && [ "${want_deps:-yes}" = "yes" ] && [ -n "$_idx_for_plan" ] && [ -s "$_idx_for_plan" ]; then
-            _ip_root_sp="${want_split:-run}"
-            _ip_roots="${_ip_roots:+${_ip_roots} }${pkg}/${pkgver}:${_ip_root_sp}"
+            _ip_root_sp_list="$(printf '%s' "${want_split:-run}" | tr '+' ' ')"
+            for _ip_root_sp in $_ip_root_sp_list; do
+                [ -n "$_ip_root_sp" ] || continue
+                _ip_roots="${_ip_roots:+${_ip_roots} }${pkg}/${pkgver}:${_ip_root_sp}"
+            done
             for _opt_sp in dev doc src; do
                 eval "_want_opt=\"\${want_${_opt_sp}:-no}\""
                 if [ "$_want_opt" = "yes" ]; then
@@ -171,7 +174,7 @@ install_packages() {
             rm -rf "$_ip_workdir"
             exit 1
         fi
-        if [ -s "$_ip_filtered_plan" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
+        if [ -s "$_ip_filtered_plan" ] && [ "${UNY_QUIET:-0}" != "1" ] && [ "${UNY_SUPPRESS_SUMMARY:-0}" != "1" ]; then
             uny_render_installed_tree "$_ip_root_pkgs_file" "$_ip_filtered_plan"
         fi
     elif [ ! -s "$_ip_legacy_specs" ] && [ -s "$_ip_labels_file" ] && [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
@@ -388,7 +391,8 @@ unyp_upgrade() {
         done
     fi
 
-    _upgraded=0
+    _tmp_upg_table="$(mktemp /tmp/.uny_upg_tbl.XXXXXX)" || return 1
+    : >"$_tmp_upg_table"
     _tmp_targets="/tmp/.uny_upg_$$"
     printf '%s' "$_targets" >"$_tmp_targets"
     set --
@@ -463,7 +467,8 @@ unyp_upgrade() {
 
             [ -n "$_missing_parts" ] || continue
 
-            echo "Upgrading ${_p}: ${_inst_ver} -> ${_avail_ver} (${_missing_parts})"
+            _parts_plus="$(printf '%s' "$_missing_parts" | tr ' ' '+')"
+            printf '%s:%s\t%s\t%s\n' "$_p" "$_parts_plus" "$_inst_ver" "$_avail_ver" >>"$_tmp_upg_table"
             if [ "$_has_run" = "yes" ]; then
                 set -- "$@" "${_p}/${_avail_ver}${_opt_suffix}"
                 for _sp in $_extra_sp_list; do
@@ -479,16 +484,40 @@ unyp_upgrade() {
     done <"$_tmp_targets"
     rm -f "$_tmp_targets"
 
-    if [ "$_upgraded" -eq 0 ] || [ $# -eq 0 ]; then
+    if [ "${_upgraded:-0}" -eq 0 ] || [ $# -eq 0 ]; then
+        rm -f "$_tmp_upg_table"
         echo "All installed packages are up to date."
         return 0
     fi
 
-    _upg_hooks_file="$(mktemp /tmp/.uny_upg_hooks.XXXXXX)" || return 1
-    if ! UNY_POST_HOOKS_FILE="$_upg_hooks_file" install_packages "$@"; then
-        rm -f "$_upg_hooks_file"
+    _upg_hooks_file="$(mktemp /tmp/.uny_upg_hooks.XXXXXX)" || {
+        rm -f "$_tmp_upg_table"
+        return 1
+    }
+    if ! UNY_SUPPRESS_SUMMARY=1 UNY_POST_HOOKS_FILE="$_upg_hooks_file" install_packages "$@"; then
+        rm -f "$_upg_hooks_file" "$_tmp_upg_table"
         return 1
     fi
+
+    if [ -s "$_tmp_upg_table" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
+        awk -F'\t' -v cnt="$_upgraded" '
+            {
+                lbl[++n] = $1
+                oldv[n] = $2
+                newv[n] = $3
+                if (length($1) > w1) w1 = length($1)
+                if (length($2) > w2) w2 = length($2)
+            }
+            END {
+                printf "unypkg upgraded (%d):\n", cnt
+                for (i = 1; i <= n; i++) {
+                    printf "    %-" (w1 + 3) "s%-" (w2 + 1) "s-> %s\n", lbl[i], oldv[i], newv[i]
+                }
+                print ""
+            }
+        ' "$_tmp_upg_table"
+    fi
+    rm -f "$_tmp_upg_table"
 
     _nux_link="$(uny_nux_path)"
     if [ -L "$_nux_link" ] || [ -f /uny/ver/manifest ] || [ -f /uny/ver/local ]; then
@@ -1004,11 +1033,7 @@ while [ $# -gt 0 ]; do
 done
 
 case "${1:-}" in
-i | inst | install)
-    shift
-    install_packages "$@"
-    ;;
-si | sysi | sysinst | system-install)
+i | inst | install | si | sysi | sysinst | system-install)
     shift
     system_install_packages "$@"
     ;;
@@ -1016,16 +1041,15 @@ sync)
     shift
     unyp_sync "$@"
     ;;
-upgrade)
-    shift
-    unyp_upgrade "$@"
-    ;;
 rm | remove | uninstall)
     shift
     unyp_remove "$@"
     ;;
-s | search)
+s | se | search)
     shift
+    if [ "${UNY_OFFLINE:-0}" != "1" ]; then
+        uny_refresh_index >/dev/null 2>&1 && echo "Packages index was refreshed." || true
+    fi
     unyp_search "$@"
     ;;
 info | show)
@@ -1036,12 +1060,9 @@ rb | rollback)
     shift
     unyp_rollback "$@"
     ;;
-gc)
+clean | gc | autoremove | ar)
     shift
     unyp_gc "$@"
-    ;;
-autoremove | ar)
-    shift
     unyp_autoremove
     ;;
 verify)
@@ -1054,7 +1075,7 @@ l | ls | list)
     shift
     list_packages "$@"
     ;;
-u | update)
+ref | refresh | update-meta)
     shift
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -1065,13 +1086,48 @@ u | update)
         esac
         shift
     done
-    uny_refresh_index && echo "Updated harvest index (/uny/cache/fruits.idx)."
+    if uny_refresh_index; then
+        echo "Packages index was refreshed."
+    fi
     ;;
-uu | upd | upduny | update-unypkg)
+u | up | upd | update | upg | upgr | upgrade)
+    shift
+    _upd_orig_args="$*"
+    _upd_pkgs=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        --allow-downgrade)
+            UNY_ALLOW_DOWNGRADE=1
+            export UNY_ALLOW_DOWNGRADE
+            ;;
+        *)
+            _upd_pkgs="${_upd_pkgs:+${_upd_pkgs} }$1"
+            ;;
+        esac
+        shift
+    done
+    if [ "${_UNY_SKIP_SELF_UPDATE:-0}" != "1" ] && [ "${UNY_OFFLINE:-0}" != "1" ]; then
+        _upd_self_out="$(update_unypkg 2>&1 || true)"
+        case "$_upd_self_out" in
+        *"Updated"* | *"updated"*)
+            echo "unypkg was updated."
+            _UNY_SKIP_SELF_UPDATE=1 exec "$0" update $_upd_orig_args
+            ;;
+        esac
+    fi
+    if [ "${UNY_OFFLINE:-0}" != "1" ]; then
+        if uny_refresh_index; then
+            echo "Packages index was refreshed."
+        fi
+    fi
+    # shellcheck disable=SC2086
+    unyp_upgrade $_upd_pkgs
+    ;;
+uu | upduny | update-unypkg)
     update_unypkg
     exit 0
     ;;
--V | --version | version)
+-V | --version)
     unyp_version
     ;;
 *)

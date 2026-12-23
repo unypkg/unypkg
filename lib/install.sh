@@ -440,20 +440,37 @@ uny_worker_install_unit() {
     return 0
 }
 
-# Render final installed package tree grouped by requested top-level package.
-# Args: <roots_file> (<pkg>\t<ver>) <plan_file> (<pkg>\t<ver>\t<split>[\t<url>])
+# Render final installed package tree grouped by requested top-level package,
+# using :lib+run split syntax and column-aligned versions.
+# Args: <roots_file> (<pkg>\t<ver>) <plan_file> (<pkg>\t<ver>\t<split>[\t<url>]) [deps_map_file] (<root_pkg>\t<dep_pkg>)
 uny_render_installed_tree() {
     _rit_roots="$1"
     _rit_plan="$2"
+    _rit_map="${3:-/dev/null}"
     [ -s "$_rit_plan" ] || return 0
 
-    awk -F'\t' '
+    awk -F'\t' -v mapfile="$_rit_map" '
+        BEGIN {
+            if (mapfile != "" && mapfile != "/dev/null") {
+                while ((getline line < mapfile) > 0) {
+                    n = split(line, f, "\t")
+                    if (n >= 2 && f[1] != "" && f[2] != "") {
+                        if (!(f[2] in owner)) {
+                            owner[f[2]] = f[1]
+                        }
+                    }
+                }
+                close(mapfile)
+            }
+        }
         NR == FNR {
             if ($1 != "" && $2 != "") {
                 key = $1 "-" $2
                 if (!(key in is_root)) {
                     is_root[key] = 1
                     root_order[++n_roots] = key
+                    root_pkg[key] = $1
+                    root_ver[key] = $2
                 }
             }
             next
@@ -465,9 +482,11 @@ uny_render_installed_tree() {
             if (!(key SUBSEP sp in seen_sp)) {
                 seen_sp[key SUBSEP sp] = 1
                 if (key in splits) {
-                    splits[key] = splits[key] ":" sp
+                    splits[key] = splits[key] "+" sp
                 } else {
                     splits[key] = sp
+                    pkg_of[key] = $1
+                    ver_of[key] = $2
                     if (!(key in is_root)) {
                         dep_order[++n_deps] = key
                     }
@@ -476,28 +495,42 @@ uny_render_installed_tree() {
         }
         END {
             print "unypkg installed:"
-            dep_line = ""
-            for (i = 1; i <= n_deps; i++) {
-                dk = dep_order[i]
-                entry = dk ":" splits[dk]
-                dep_line = (dep_line == "" ? entry : dep_line " " entry)
+            max_w = 0
+            for (i = 1; i <= n_roots; i++) {
+                rk = root_order[i]
+                if (!(rk in splits)) continue
+                lbl = root_pkg[rk] ":" splits[rk]
+                if (length(lbl) > max_w) max_w = length(lbl)
             }
-            if (n_roots > 0) {
-                shown_root = 0
-                for (i = 1; i <= n_roots; i++) {
-                    rk = root_order[i]
-                    if (!(rk in splits)) continue
-                    shown_root++
-                    print "    " rk ":" splits[rk]
-                    if (shown_root == 1 && dep_line != "") {
-                        print "        " dep_line
+            if (max_w < 10) max_w = 10
+            pad_w = max_w + 3
+
+            for (i = 1; i <= n_roots; i++) {
+                rk = root_order[i]
+                if (!(rk in splits)) continue
+                lbl = root_pkg[rk] ":" splits[rk]
+                printf "    %-" pad_w "s%s\n", lbl, root_ver[rk]
+                dline = ""
+                for (j = 1; j <= n_deps; j++) {
+                    dk = dep_order[j]
+                    dp = pkg_of[dk]
+                    if ((dp in owner && owner[dp] == root_pkg[rk]) || (!(dp in owner) && i == 1)) {
+                        entry = dk ":" splits[dk]
+                        dline = (dline == "" ? entry : dline " " entry)
                     }
                 }
-                if (shown_root == 0 && dep_line != "") {
-                    print "    " dep_line
+                if (dline != "") {
+                    printf "        + %s\n", dline
                 }
-            } else if (dep_line != "") {
-                print "    " dep_line
+            }
+            if (n_roots == 0 && n_deps > 0) {
+                dline = ""
+                for (j = 1; j <= n_deps; j++) {
+                    dk = dep_order[j]
+                    entry = dk ":" splits[dk]
+                    dline = (dline == "" ? entry : dline " " entry)
+                }
+                printf "    + %s\n", dline
             }
         }
     ' "$_rit_roots" "$_rit_plan"
