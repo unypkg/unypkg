@@ -67,7 +67,9 @@ install_packages() {
     _ip_spec_count=0
     _ip_main_label=""
     _ip_labels_file="${_ip_workdir}/labels"
+    _ip_root_pkgs_file="${_ip_workdir}/root_pkgs"
     : >"$_ip_labels_file"
+    : >"$_ip_root_pkgs_file"
 
     # Phase 1: Resolve & Group (Sequential)
     while IFS= read -r pkgopt; do
@@ -99,6 +101,7 @@ install_packages() {
             _ip_this_label="${pkg}-${pkgver}"
         fi
         printf '%s\n' "$_ip_this_label" >>"$_ip_labels_file"
+        printf '%s\t%s\n' "$pkg" "$pkgver" >>"$_ip_root_pkgs_file"
         if [ "$_ip_spec_count" -eq 1 ]; then
             _ip_main_label="$_ip_this_label"
         else
@@ -168,11 +171,8 @@ install_packages() {
             rm -rf "$_ip_workdir"
             exit 1
         fi
-        if [ -s "$_ip_labels_file" ] && [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
-            while IFS= read -r _ip_done_label; do
-                [ -n "$_ip_done_label" ] || continue
-                printf '\r\033[K%s: Installed\n' "$_ip_done_label"
-            done <"$_ip_labels_file"
+        if [ -s "$_ip_filtered_plan" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
+            uny_render_installed_tree "$_ip_root_pkgs_file" "$_ip_filtered_plan"
         fi
     elif [ ! -s "$_ip_legacy_specs" ] && [ -s "$_ip_labels_file" ] && [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
         while IFS= read -r _ip_done_label; do

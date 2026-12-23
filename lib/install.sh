@@ -119,8 +119,8 @@ extract_fruit_archive() {
     _efa_subpath="${3:-}"
 
     if [ -n "${UNY_STATE_FILE:-}" ]; then
-        printf '%s: Downloading...\n' "${_dl_prefix:-${pkg}-${pkgver}}" >"$UNY_STATE_FILE"
-    elif [ "${UNY_QUIET:-0}" != "1" ] && [ -t 1 ] && [ -n "${_dl_prefix:-}" ]; then
+        printf '%s: Downloading...\n' "${_dl_prefix:-${pkg}-${pkgver}}" >"${UNY_STATE_FILE}.tmp" && mv -f "${UNY_STATE_FILE}.tmp" "$UNY_STATE_FILE"
+    elif [ "${UNY_QUIET:-0}" != "1" ] && [ -t 1 ] && [ "${TERM:-}" != "dumb" ] && [ -n "${_dl_prefix:-}" ]; then
         if [ -n "${UNY_TTY_MAIN_LABEL:-}" ] && [ "$_dl_prefix" != "$UNY_TTY_MAIN_LABEL" ]; then
             printf '\r\033[K%s: Installing dependencies: %s: Downloading...' "$UNY_TTY_MAIN_LABEL" "$_dl_prefix"
         else
@@ -128,14 +128,17 @@ extract_fruit_archive() {
         fi
     fi
     fetch_cached_fruit "$_efa_asset" || return 1
+    if [ -n "${UNY_STATE_FILE:-}" ]; then
+        printf '%s: Verifying...\n' "${_dl_prefix:-${pkg}-${pkgver}}" >"${UNY_STATE_FILE}.tmp" && mv -f "${UNY_STATE_FILE}.tmp" "$UNY_STATE_FILE"
+    fi
     verify_cached_fruit "$_efa_asset" || return 1
     if [ -n "${UNY_STATE_FILE:-}" ]; then
-        printf '%s: Installing...\n' "${_dl_prefix:-${pkg}-${pkgver}}" >"$UNY_STATE_FILE"
-    elif [ "${UNY_QUIET:-0}" != "1" ] && [ -t 1 ] && [ -n "${_dl_prefix:-}" ]; then
+        printf '%s: Extracting...\n' "${_dl_prefix:-${pkg}-${pkgver}}" >"${UNY_STATE_FILE}.tmp" && mv -f "${UNY_STATE_FILE}.tmp" "$UNY_STATE_FILE"
+    elif [ "${UNY_QUIET:-0}" != "1" ] && [ -t 1 ] && [ "${TERM:-}" != "dumb" ] && [ -n "${_dl_prefix:-}" ]; then
         if [ -n "${UNY_TTY_MAIN_LABEL:-}" ] && [ "$_dl_prefix" != "$UNY_TTY_MAIN_LABEL" ]; then
-            printf '\r\033[K%s: Installing dependencies: %s: Installing...' "$UNY_TTY_MAIN_LABEL" "$_dl_prefix"
+            printf '\r\033[K%s: Installing dependencies: %s: Extracting...' "$UNY_TTY_MAIN_LABEL" "$_dl_prefix"
         else
-            printf '\r\033[K%s: Installing...' "$_dl_prefix"
+            printf '\r\033[K%s: Extracting...' "$_dl_prefix"
         fi
     fi
 
@@ -431,7 +434,105 @@ uny_worker_install_unit() {
         [ -n "$_w_sp" ] || continue
         extract_split_fruit "$_w_pkg" "$_w_ver" "$_w_sp" "$_w_url" || return 1
     done
+    if [ -n "${UNY_STATE_FILE:-}" ]; then
+        printf '%s-%s: Done\n' "$_w_pkg" "$_w_ver" >"${UNY_STATE_FILE}.tmp" && mv -f "${UNY_STATE_FILE}.tmp" "$UNY_STATE_FILE"
+    fi
     return 0
+}
+
+# Render final installed package tree grouped by requested top-level package.
+# Args: <roots_file> (<pkg>\t<ver>) <plan_file> (<pkg>\t<ver>\t<split>[\t<url>])
+uny_render_installed_tree() {
+    _rit_roots="$1"
+    _rit_plan="$2"
+    [ -s "$_rit_plan" ] || return 0
+
+    awk -F'\t' '
+        NR == FNR {
+            if ($1 != "" && $2 != "") {
+                key = $1 "-" $2
+                if (!(key in is_root)) {
+                    is_root[key] = 1
+                    root_order[++n_roots] = key
+                }
+            }
+            next
+        }
+        {
+            if ($1 == "" || $2 == "") next
+            key = $1 "-" $2
+            sp = ($3 != "" ? $3 : "run")
+            if (!(key SUBSEP sp in seen_sp)) {
+                seen_sp[key SUBSEP sp] = 1
+                if (key in splits) {
+                    splits[key] = splits[key] ":" sp
+                } else {
+                    splits[key] = sp
+                    if (!(key in is_root)) {
+                        dep_order[++n_deps] = key
+                    }
+                }
+            }
+        }
+        END {
+            print "unypkg installed:"
+            dep_line = ""
+            for (i = 1; i <= n_deps; i++) {
+                dk = dep_order[i]
+                entry = dk ":" splits[dk]
+                dep_line = (dep_line == "" ? entry : dep_line " " entry)
+            }
+            if (n_roots > 0) {
+                shown_root = 0
+                for (i = 1; i <= n_roots; i++) {
+                    rk = root_order[i]
+                    if (!(rk in splits)) continue
+                    shown_root++
+                    print "    " rk ":" splits[rk]
+                    if (shown_root == 1 && dep_line != "") {
+                        print "        " dep_line
+                    }
+                }
+                if (shown_root == 0 && dep_line != "") {
+                    print "    " dep_line
+                }
+            } else if (dep_line != "") {
+                print "    " dep_line
+            }
+        }
+    ' "$_rit_roots" "$_rit_plan"
+}
+
+# Render live multi-line TTY progress block for active worker pool.
+# Updates _wp_last_lines so the caller can clear/redraw using ANSI cursor-up.
+uny_render_progress_live() {
+    _rpl_workdir="$1"
+    _rpl_active_map="$2"
+    _rpl_main_label="$3"
+    _rpl_prev_lines="${4:-0}"
+
+    if [ "$_rpl_prev_lines" -gt 0 ]; then
+        printf '\033[%dA\033[J' "$_rpl_prev_lines"
+    fi
+
+    _rpl_count=0
+    if [ -n "$_rpl_main_label" ]; then
+        printf '%s: Installing dependencies...\n' "$_rpl_main_label"
+        _rpl_count=1
+    fi
+
+    for _rpl_pair in $_rpl_active_map; do
+        _rpl_sid="${_rpl_pair%%:*}"
+        if [ -s "${_rpl_workdir}/state/${_rpl_sid}" ]; then
+            read -r _rpl_line <"${_rpl_workdir}/state/${_rpl_sid}" 2>/dev/null || _rpl_line=""
+            if [ -n "$_rpl_line" ]; then
+                printf '    %s\n' "$_rpl_line"
+                _rpl_count=$((_rpl_count + 1))
+            fi
+        fi
+    done
+
+    _wp_last_lines="$_rpl_count"
 }
 
 # Repair dangling /uny/pkg/<pkg>/<ver>/dep/* symlinks against latest installed dep dir.
@@ -477,7 +578,7 @@ uny_run_worker_pool() {
     [ -s "$_wp_units" ] || return 0
 
     _wp_tty_mode="no"
-    if [ -t 1 ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
+    if [ -t 1 ] && [ "${TERM:-}" != "dumb" ] && [ "${UNY_VERBOSE:-0}" != "1" ] && [ "${UNY_QUIET:-0}" != "1" ]; then
         _wp_tty_mode="yes"
     fi
 
@@ -500,35 +601,17 @@ uny_run_worker_pool() {
     _wp_failed=0
     _wp_interrupted=0
     _wp_done_ids=""
-    _wp_last_tty_line=""
+    _wp_last_lines=0
 
     _wp_render_tty() {
         [ "$_wp_tty_mode" = "yes" ] || return 0
-        _wp_state_line=""
-        # Prefer showing an active dependency state or the main package state
-        for _wp_pair in $_wp_active_map; do
-            _wp_sid="${_wp_pair%%:*}"
-            if [ -s "${_wp_workdir}/state/${_wp_sid}" ]; then
-                read -r _wp_state_line <"${_wp_workdir}/state/${_wp_sid}" 2>/dev/null || _wp_state_line=""
-                [ -n "$_wp_state_line" ] && break
-            fi
-        done
-        [ -n "$_wp_state_line" ] || return 0
-        if [ -z "$_wp_main_label" ]; then
-            _wp_new_line="$_wp_state_line"
-        else
-            case "$_wp_state_line" in
-                "${_wp_main_label}:"* | "${_wp_main_label}"*)
-                    _wp_new_line="$_wp_state_line"
-                    ;;
-                *)
-                    _wp_new_line="${_wp_main_label}: Installing dependencies: ${_wp_state_line}"
-                    ;;
-            esac
-        fi
-        if [ "$_wp_new_line" != "$_wp_last_tty_line" ]; then
-            printf '\r\033[K%s' "$_wp_new_line"
-            _wp_last_tty_line="$_wp_new_line"
+        uny_render_progress_live "$_wp_workdir" "$_wp_active_map" "$_wp_main_label" "$_wp_last_lines"
+    }
+
+    _wp_clear_tty() {
+        if [ "$_wp_tty_mode" = "yes" ] && [ "$_wp_last_lines" -gt 0 ]; then
+            printf '\033[%dA\033[J' "$_wp_last_lines"
+            _wp_last_lines=0
         fi
     }
 
@@ -556,10 +639,7 @@ uny_run_worker_pool() {
                     read -r _wp_rc <"${_wp_workdir}/rc/${_wp_rid}" 2>/dev/null || _wp_rc=1
                 fi
                 if [ "$_wp_rc" -ne 0 ]; then
-                    if [ "$_wp_tty_mode" = "yes" ] && [ -n "$_wp_last_tty_line" ]; then
-                        printf '\n'
-                        _wp_last_tty_line=""
-                    fi
+                    _wp_clear_tty
                     if [ -s "${_wp_workdir}/logs/${_wp_rid}.log" ]; then
                         cat "${_wp_workdir}/logs/${_wp_rid}.log"
                     fi
@@ -623,6 +703,7 @@ uny_run_worker_pool() {
         fi
     done
 
+    _wp_clear_tty
     trap - INT TERM
 
     [ "$_wp_failed" -eq 0 ] && [ "$_wp_interrupted" -eq 0 ]

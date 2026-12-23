@@ -346,4 +346,16 @@ jobs:
                     " || _lug_404_rc=$?
                     [ "$_lug_404_rc" -eq 42 ] || { echo "ERROR: expected clean failure (42) on 404, got $_lug_404_rc" >&2; exit 1; }
                     rm -rf /tmp/lugtest /uny/cache/pkg/lug-test.tar.zst /uny/pkg/zstd/1.5.7-1
+
+                    # M4.9: Final installed tree formatting and non-TTY escape regression test under BusyBox ash
+                    mkdir -p /tmp/treetest
+                    printf "mainpkg\t1.2.3-1\nmainpkg2\t2.3.4-2\n" >/tmp/treetest/roots
+                    printf "mainpkg\t1.2.3-1\trun\nmainpkg\t1.2.3-1\tlib\ndep1\t1.2.3-1\tlib\ndep2\t1.2.3-1\tlib\ndep3\t1.2.3-1\tlib\nmainpkg2\t2.3.4-2\trun\n" >/tmp/treetest/plan
+                    sh -c ". /uny/pkg/unypkg/lib/install.sh && uny_render_installed_tree /tmp/treetest/roots /tmp/treetest/plan" >/tmp/treetest/out
+                    grep -qx "unypkg installed:" /tmp/treetest/out
+                    grep -qx "    mainpkg-1.2.3-1:run:lib" /tmp/treetest/out
+                    grep -qx "        dep1-1.2.3-1:lib dep2-1.2.3-1:lib dep3-1.2.3-1:lib" /tmp/treetest/out
+                    grep -qx "    mainpkg2-2.3.4-2:run" /tmp/treetest/out
+                    ! grep -q "$(printf "\033")" /tmp/treetest/out
+                    rm -rf /tmp/treetest
                   '
