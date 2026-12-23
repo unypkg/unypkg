@@ -1150,6 +1150,7 @@ u | up | upd | update | upg | upgr | upgrade)
         case "$_upd_self_out" in
         *"Successfully updated"*)
             echo "unypkg was updated."
+            # shellcheck disable=SC2086
             _UNY_SKIP_SELF_UPDATE=1 exec "$0" update $_upd_orig_args
             ;;
         *)

@@ -690,6 +690,7 @@ uny_run_worker_pool() {
         fi
     }
 
+    # shellcheck disable=SC2329
     _wp_kill_active() {
         for _wp_pair in $_wp_active_map; do
             _wp_kpid="${_wp_pair#*:}"
