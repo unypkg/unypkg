@@ -182,7 +182,8 @@ install_packages() {
 
     # Phase 2: Parallel Fetch, Verify & Extract (bounded POSIX sh worker pool)
     if [ -s "$_ip_units" ]; then
-        if ! uny_run_worker_pool "$_ip_jobs" "$_ip_workdir" "$_ip_units" "$_ip_main_label"; then
+        _ip_hdr_title="${UNY_PROGRESS_HEADER:-Installing packages:}"
+        if ! uny_run_worker_pool "$_ip_jobs" "$_ip_workdir" "$_ip_units" "$_ip_main_label" "$_ip_hdr_title"; then
             echo "ERROR: Parallel package installation failed; aborting before activation and hooks." >&2
             rm -rf "$_ip_workdir"
             exit 1
@@ -508,7 +509,7 @@ unyp_upgrade() {
         rm -f "$_tmp_upg_table"
         return 1
     }
-    if ! UNY_SUPPRESS_SUMMARY=1 UNY_POST_HOOKS_FILE="$_upg_hooks_file" install_packages "$@"; then
+    if ! UNY_PROGRESS_HEADER="Upgrading packages:" UNY_SUPPRESS_SUMMARY=1 UNY_POST_HOOKS_FILE="$_upg_hooks_file" install_packages "$@"; then
         rm -f "$_upg_hooks_file" "$_tmp_upg_table"
         return 1
     fi

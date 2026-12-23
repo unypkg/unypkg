@@ -632,6 +632,7 @@ uny_run_worker_pool() {
     _wp_workdir="$2"
     _wp_units="$3"
     _wp_main_label="${4:-}"
+    _wp_header_title="${5:-Installing packages:}"
 
     [ -s "$_wp_units" ] || return 0
 
@@ -660,16 +661,25 @@ uny_run_worker_pool() {
     _wp_interrupted=0
     _wp_done_ids=""
     _wp_last_lines=0
+    _wp_header_printed=0
 
     _wp_render_tty() {
         [ "$_wp_tty_mode" = "yes" ] || return 0
+        if [ "$_wp_header_printed" -eq 0 ] && [ -n "$_wp_header_title" ]; then
+            printf '%s\n' "$_wp_header_title"
+            _wp_header_printed=1
+        fi
         uny_render_progress_live "$_wp_workdir" "$_wp_active_map" "$_wp_main_label" "$_wp_last_lines"
     }
 
     _wp_clear_tty() {
-        if [ "$_wp_tty_mode" = "yes" ] && [ "$_wp_last_lines" -gt 0 ]; then
-            printf '\033[%dA\033[J' "$_wp_last_lines"
+        if [ "$_wp_tty_mode" = "yes" ]; then
+            _wp_clr_lines=$((_wp_last_lines + _wp_header_printed))
+            if [ "$_wp_clr_lines" -gt 0 ]; then
+                printf '\033[%dA\033[J' "$_wp_clr_lines"
+            fi
             _wp_last_lines=0
+            _wp_header_printed=0
         fi
     }
 
