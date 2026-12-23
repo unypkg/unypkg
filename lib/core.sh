@@ -230,6 +230,19 @@ update_unypkg() {
         exit 1
     fi
 
+    # Check whether the downloaded files actually differ from the installed copy
+    _old_sum=""
+    _new_sum=""
+    if [ -d "${_base_dir}/${ref}/bin" ] && [ -d "${_base_dir}/${ref}/lib" ]; then
+        _old_sum="$( (cd "${_base_dir}/${ref}" && find bin lib -type f | sort | xargs sha256sum 2>/dev/null) | sha256sum | awk '{print $1}')"
+        _new_sum="$( (cd "$_tmp_dir/unypkg-${ref}" && find bin lib -type f | sort | xargs sha256sum 2>/dev/null) | sha256sum | awk '{print $1}')"
+    fi
+    if [ -n "$_old_sum" ] && [ "$_old_sum" = "$_new_sum" ]; then
+        rm -rf "$_tmp_dir"
+        echo "unypkg (${ref}) is already up to date."
+        return 0
+    fi
+
     rm -rf "${_base_dir:?}/${ref:?}"
     mv -f "$_tmp_dir/unypkg-${ref}" "${_base_dir}/${ref}"
     rm -rf "$_tmp_dir"

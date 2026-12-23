@@ -1087,7 +1087,11 @@ ref | refresh | update-meta)
         shift
     done
     if uny_refresh_index; then
-        echo "Packages index was refreshed."
+        if [ "${_UNY_INDEX_CHANGED:-0}" = "1" ]; then
+            echo "Packages index was refreshed."
+        else
+            echo "Packages index is up to date."
+        fi
     else
         echo "Packages index is up to date."
     fi
@@ -1111,7 +1115,7 @@ u | up | upd | update | upg | upgr | upgrade)
     if [ "${_UNY_SKIP_SELF_UPDATE:-0}" != "1" ] && [ "${UNY_OFFLINE:-0}" != "1" ]; then
         _upd_self_out="$(update_unypkg 2>&1 || true)"
         case "$_upd_self_out" in
-        *"Updated"* | *"updated"*)
+        *"Successfully updated"*)
             echo "unypkg was updated."
             _UNY_SKIP_SELF_UPDATE=1 exec "$0" update $_upd_orig_args
             ;;
@@ -1122,7 +1126,11 @@ u | up | upd | update | upg | upgr | upgrade)
     fi
     if [ "${UNY_OFFLINE:-0}" != "1" ]; then
         if uny_refresh_index; then
-            echo "Packages index was refreshed."
+            if [ "${_UNY_INDEX_CHANGED:-0}" = "1" ]; then
+                echo "Packages index was refreshed."
+            else
+                echo "Packages index is up to date."
+            fi
         else
             echo "Packages index is up to date."
         fi

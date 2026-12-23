@@ -185,15 +185,33 @@ uny_fetch_index_file() {
 }
 
 uny_refresh_index() {
+    _UNY_INDEX_CHANGED=0
+    _ri_prev="/tmp/.uny_idx_prev.$$"
+    rm -f "$_ri_prev"
+    [ -f /uny/cache/fresh-fruits.idx ] && cp -f /uny/cache/fresh-fruits.idx "$_ri_prev"
     if uny_fetch_index_file "fresh-fruits.idx" "/uny/cache/fresh-fruits.idx"; then
+        if [ ! -f "$_ri_prev" ] || ! cmp -s "$_ri_prev" /uny/cache/fresh-fruits.idx; then
+            _UNY_INDEX_CHANGED=1
+        fi
+        rm -f "$_ri_prev"
         cp -f /uny/cache/fresh-fruits.idx /uny/cache/fruits.idx
         _UNY_INDEX_REFRESHED=1
+        export _UNY_INDEX_CHANGED
         return 0
     fi
+    rm -f "$_ri_prev"
+    [ -f /uny/cache/fruits.idx ] && cp -f /uny/cache/fruits.idx "$_ri_prev"
     if uny_fetch_index_file "fruits.idx" "/uny/cache/fruits.idx"; then
+        if [ ! -f "$_ri_prev" ] || ! cmp -s "$_ri_prev" /uny/cache/fruits.idx; then
+            _UNY_INDEX_CHANGED=1
+        fi
+        rm -f "$_ri_prev"
         _UNY_INDEX_REFRESHED=1
+        export _UNY_INDEX_CHANGED
         return 0
     fi
+    rm -f "$_ri_prev"
+    export _UNY_INDEX_CHANGED
     return 1
 }
 
