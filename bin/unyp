@@ -182,7 +182,16 @@ install_packages() {
 
     # Phase 2: Parallel Fetch, Verify & Extract (bounded POSIX sh worker pool)
     if [ -s "$_ip_units" ]; then
-        _ip_hdr_title="${UNY_PROGRESS_HEADER:-Installing packages:}"
+        if [ -n "${UNY_PROGRESS_HEADER:-}" ]; then
+            _ip_hdr_title="$UNY_PROGRESS_HEADER"
+        else
+            _ip_hdr_names="$(awk -F'\t' 'NF && $1 != "" { s = (s == "" ? $1 : s ", " $1); n++ } END { if (length(s) > 85) printf "%d packages", n; else print s }' "$_ip_root_pkgs_file" 2>/dev/null || true)"
+            if [ -n "$_ip_hdr_names" ]; then
+                _ip_hdr_title="Installing ${_ip_hdr_names}:"
+            else
+                _ip_hdr_title="Installing packages:"
+            fi
+        fi
         if ! uny_run_worker_pool "$_ip_jobs" "$_ip_workdir" "$_ip_units" "$_ip_main_label" "$_ip_hdr_title"; then
             echo "ERROR: Parallel package installation failed; aborting before activation and hooks." >&2
             rm -rf "$_ip_workdir"

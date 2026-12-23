@@ -543,58 +543,75 @@ uny_render_installed_tree() {
     ' "$_rit_roots" "$_rit_plan"
 }
 
-# Render live multi-line TTY progress block for active worker pool.
-# Never indents the root package under itself: displays the root's own active split status
-# directly on the header line, and only indents dependency workers (unit_pkg != root_pkg).
+# Render live fixed-height TTY progress block for active worker pool:
+#   Installing <roots> (<done>/<total>):
+#       <pkg>-<ver>:<splits>   <State>
 # Updates _wp_last_lines so the caller can clear/redraw using ANSI cursor-up.
 uny_render_progress_live() {
     _rpl_workdir="$1"
     _rpl_active_map="$2"
     _rpl_main_label="$3"
     _rpl_prev_lines="${4:-0}"
+    _rpl_header_title="${5:-Installing packages:}"
+    _rpl_done="${6:-0}"
+    _rpl_total="${7:-0}"
 
     if [ "$_rpl_prev_lines" -gt 0 ]; then
         printf '\033[%dA\033[J' "$_rpl_prev_lines"
     fi
 
-    _rpl_root_base="${_rpl_main_label%%:*}"
-    _rpl_header=""
-    _rpl_children=""
-    _rpl_count=0
+    _rpl_hdr="${_rpl_header_title%:}"
+    if [ "$_rpl_total" -gt 0 ]; then
+        _rpl_hdr="${_rpl_hdr} (${_rpl_done}/${_rpl_total}):"
+    else
+        _rpl_hdr="${_rpl_hdr}:"
+    fi
+    printf '%s\n' "$_rpl_hdr"
+    _rpl_count=1
 
+    _rpl_rows_file="${_rpl_workdir}/.rpl_rows"
+    : >"$_rpl_rows_file" 2>/dev/null || _rpl_rows_file=""
     for _rpl_pair in $_rpl_active_map; do
         _rpl_sid="${_rpl_pair%%:*}"
         if [ -s "${_rpl_workdir}/state/${_rpl_sid}" ]; then
             read -r _rpl_line <"${_rpl_workdir}/state/${_rpl_sid}" 2>/dev/null || _rpl_line=""
             [ -n "$_rpl_line" ] || continue
-            if [ -n "$_rpl_root_base" ]; then
-                case "$_rpl_line" in
-                "${_rpl_root_base}:"* | "${_rpl_root_base} "*)
-                    [ -z "$_rpl_header" ] && _rpl_header="$_rpl_line"
-                    continue
-                    ;;
-                esac
+            if [ -n "$_rpl_rows_file" ]; then
+                printf '%s\n' "$_rpl_line" >>"$_rpl_rows_file"
+            else
+                printf '    %s\n' "$_rpl_line"
+                _rpl_count=$((_rpl_count + 1))
             fi
-            _rpl_children="${_rpl_children}    ${_rpl_line}
-"
         fi
     done
 
-    if [ -n "$_rpl_main_label" ]; then
-        if [ -n "$_rpl_header" ]; then
-            printf '%s\n' "$_rpl_header"
-        elif [ -n "$_rpl_children" ]; then
-            printf '%s: Installing dependencies...\n' "$_rpl_main_label"
-        else
-            printf '%s: Done\n' "$_rpl_main_label"
-        fi
-        _rpl_count=1
-    fi
-
-    if [ -n "$_rpl_children" ]; then
-        printf '%s' "$_rpl_children"
-        _rpl_child_n="$(printf '%s' "$_rpl_children" | wc -l | tr -d '[:space:]')"
-        _rpl_count=$((_rpl_count + _rpl_child_n))
+    if [ -n "$_rpl_rows_file" ] && [ -s "$_rpl_rows_file" ]; then
+        _rpl_row_n="$(awk '
+            {
+                # Split on ": " into label and state (supports colons in pkg-ver:split)
+                pos = index($0, ": ")
+                if (pos > 0) {
+                    lbl[++n] = substr($0, 1, pos - 1)
+                    st[n] = substr($0, pos + 2)
+                } else {
+                    lbl[++n] = $0
+                    st[n] = ""
+                }
+                if (length(lbl[n]) > maxw) maxw = length(lbl[n])
+            }
+            END {
+                if (maxw < 10) maxw = 10
+                for (i = 1; i <= n; i++) {
+                    if (st[i] != "") {
+                        printf "    %-" (maxw + 3) "s%s\n", lbl[i], st[i]
+                    } else {
+                        printf "    %s\n", lbl[i]
+                    }
+                }
+            }
+        ' "$_rpl_rows_file" | tee /dev/stdout | wc -l | tr -d '[:space:]')"
+        _rpl_count=$((_rpl_count + _rpl_row_n))
+        rm -f "$_rpl_rows_file"
     fi
 
     _wp_last_lines="$_rpl_count"
@@ -667,26 +684,22 @@ uny_run_worker_pool() {
     _wp_failed=0
     _wp_interrupted=0
     _wp_done_ids=""
+    _wp_done_count=0
+    _wp_total_count="$(wc -l <"$_wp_units" 2>/dev/null | tr -d '[:space:]')"
+    case "$_wp_total_count" in
+    "" | *[!0-9]*) _wp_total_count=0 ;;
+    esac
     _wp_last_lines=0
-    _wp_header_printed=0
 
     _wp_render_tty() {
         [ "$_wp_tty_mode" = "yes" ] || return 0
-        if [ "$_wp_header_printed" -eq 0 ] && [ -n "$_wp_header_title" ]; then
-            printf '%s\n' "$_wp_header_title"
-            _wp_header_printed=1
-        fi
-        uny_render_progress_live "$_wp_workdir" "$_wp_active_map" "$_wp_main_label" "$_wp_last_lines"
+        uny_render_progress_live "$_wp_workdir" "$_wp_active_map" "$_wp_main_label" "$_wp_last_lines" "$_wp_header_title" "$_wp_done_count" "$_wp_total_count"
     }
 
     _wp_clear_tty() {
-        if [ "$_wp_tty_mode" = "yes" ]; then
-            _wp_clr_lines=$((_wp_last_lines + _wp_header_printed))
-            if [ "$_wp_clr_lines" -gt 0 ]; then
-                printf '\033[%dA\033[J' "$_wp_clr_lines"
-            fi
+        if [ "$_wp_tty_mode" = "yes" ] && [ "$_wp_last_lines" -gt 0 ]; then
+            printf '\033[%dA\033[J' "$_wp_last_lines"
             _wp_last_lines=0
-            _wp_header_printed=0
         fi
     }
 
@@ -724,6 +737,7 @@ uny_run_worker_pool() {
                     cat "${_wp_workdir}/logs/${_wp_rid}.log"
                 fi
                 _wp_done_ids="${_wp_done_ids} ${_wp_rid}"
+                _wp_done_count=$((_wp_done_count + 1))
             else
                 _wp_new_map="${_wp_new_map:+${_wp_new_map} }${_wp_pair}"
                 _wp_new_count=$((_wp_new_count + 1))
