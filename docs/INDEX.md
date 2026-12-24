@@ -1,0 +1,17 @@
+# Docs Index — unypkg/unypkg
+
+## Docs Map
+
+| File | Scope / When to Read |
+| :--- | :--- |
+| [architecture.md](architecture.md) | Runtime layout (`/uny/pkg`, `/uny/ver`, `/uny/nux`), module responsibilities, signature verification, split-fruit resolution, and 3-phase parallel installer. |
+| [cli-ux.md](cli-ux.md) | Terminal output conventions, fixed-height flicker-free TTY progress renderer, phase weighting, multi-owner tags, non-TTY fallback, and flat installed summaries. |
+
+## Context Log (Reverse-Chronological)
+
+- **2026-12-19** — Added phase-weighted live progress bar (0–100% weighting) and slow-download byte progress in `lib/install.sh` (`2cd6642`).
+- **2026-12-19** — Eliminated live TTY flicker with `cmp -s` diff-skip, per-line `\033[K`, and synchronized output (`\033[?2026h`/`l`) (`f289337`, `7ea335f`).
+- **2026-12-19** — Added fixed-height live progress header (`<done>/<total>`), aligned rows, multi-owner dependency tracking (`(owner)`/`(shared)`), and flat `Dependencies installed` block with `0644` index permissions (`b46065d`, `e86d78b`, `4512e97`, `a9e6691`, `9e8c504`).
+- **2026-12-19** — Propagated `uny_refresh_index` failure instead of swallowing tampered index (`284ddfb`) and cleared remaining info-level `shellcheck` notices (`c8ed50b`).
+- **2026-12-19** — Enabled non-root read-only access, up-to-date status reporting, and consolidated subcommands / `:lib+run` syntax (`013c119`, `0643652`, `e86be70`, `3093aae`, `c1e6124`).
+- **2026-12-19** — Simplified `inst` to a single `tar.gz` URL and added `uny_find_zstd` / BusyBox-safe zstd extraction (`2b1bcd0`, `f49679e`, `a9407a4`).

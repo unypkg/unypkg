@@ -2,13 +2,15 @@
 
 > *Universal, pure and minimalist Linux package manager.*
 
-`unypkg` is a POSIX shell and `awk` package manager built around isolated package prefixes, relative RPATH resolution, and atomic generations.
+`unypkg` is a pure POSIX `sh` and `awk` package manager built around isolated package prefixes, `$ORIGIN`-relative `DT_RPATH` resolution, split-package installs, and atomic `/uny/nux` generations.
 
 ## How It Works
 
-- **Isolated prefixes**: Every package lives under its own versioned directory in `/uny/pkg` without overwriting system files or relying on global library caches.
-- **Split packages & subpath installs**: Binary fruits are split into run, development, documentation, and source archives. Single files or subpaths can be extracted without downloading or unpacking unused parts.
-- **Atomic generations**: System-wide installs materialize symlink generations under `/uny/ver` and switch `/uny/nux` atomically, with rollback and garbage collection.
+- **Isolated prefixes**: Every package version lives under `/uny/pkg/<pkg>/<ver-rev>` without overwriting system files or relying on global library caches.
+- **Split packages & subpath installs**: Binary fruits are split into `run`, optional component/library splits (e.g. `lib`, `lib-gcc`), `dev`, `doc`, and `src` archives. Specific splits (`pkg:lib+run`) or subpaths (`pkg/bin/tool`) can be installed without fetching unused parts.
+- **Parallel 3-phase installer & live UX**: Resolves split closure sequentially, downloads/verifies/extracts in a bounded POSIX `sh` worker pool (`-j <N>`, default `min(nproc, 4)`), and runs hooks in bottom-up topological order after atomic `/uny/nux` activation. On TTYs, renders a flicker-free, fixed-height phase-weighted progress bar with `(owner)`/`(shared)` tags and a clean flat dependency summary.
+- **Signed anti-rollback indices**: Verifies `fresh-fruits.idx.minisig` against `keys/current.pub` (with `keys/next.pub` rotation fallback) and rejects stale timestamps unless `--allow-downgrade` is passed.
+- **Atomic generations**: Materializes symlink generations under `/uny/ver` and switches `/uny/nux` atomically, with `rollback`, `clean` (GC + autoremove), and `verify` (symlinks, shared libs, `PT_INTERP`, `$ORIGIN` RPATHs, and split deps).
 
 ## Install
 
@@ -20,7 +22,7 @@ wget -qO- https://uny.nu/pkg | sh
 wget -qO- https://raw.githubusercontent.com/unypkg/unypkg/release/inst | sh
 ```
 
-To also install the full build-ready `/uny` rootfs (`trunk`), run:
+To also install the full build-ready `/uny` rootfs (`trunk`):
 
 ```sh
 unyp install trunk
@@ -30,22 +32,31 @@ unyp install trunk
 
 | Path | Role |
 | :--- | :--- |
-| `bin/unyp` | Package manager CLI (install, upgrade, remove, autoremove, search, info, sync, rollback, gc, verify). |
+| `bin/unyp` | Package manager CLI (`install`, `update`, `refresh`, `remove`, `search`, `info`, `sync`, `rollback`, `clean`, `verify`, `status`, `list`, `uu`). |
 | `bin/unyc` | Chroot runner that mounts virtual filesystems and enters `/uny`. |
-| `bin/which` | POSIX `which` shim linked into `/uny/nux/bin`. |
+| `bin/which`, `bin/ldd` | POSIX helper shims. |
 | `lib/` | Modular runtime helpers (`core.sh`, `index.sh`, `install.sh`, `help.sh`). |
+| `keys/` | Minisign public keys (`current.pub`, `next.pub`) for index verification. |
 | `inst` | Standalone bootstrap installer. |
 
 ## Quick Usage
 
-- **Update index & install**: `unyp update` then `unyp install <pkg>` (supports `pkg/dev`, `pkg/doc`, `pkg/all`, or subpaths like `pkg/bin/tool`).
-- **Bootstrap a rootfs**: `unyp install trunk` (or `sapling` / `seedling`) extracts the base environment into `/uny`.
-- **Upgrade & clean up**: `unyp upgrade` updates installed packages while preserving split parts; `unyp autoremove` removes superseded versions (or `unyp gc` when using generations).
-- **Self-update**: `unyp uu` installs into `/uny/pkg/unypkg/<branch>/` and updates the `bin` and `lib` symlinks.
+- **Update & upgrade**: `unyp update` (or `unyp u`) self-updates `unypkg`, refreshes signed indices, and upgrades installed packages while preserving splits. Read-only commands (`search`, `info`, `list`, `status`, `verify`) work as non-root.
+- **Install**: `unyp install <pkg>` (or `unyp i`); supports `<pkg>:<split1>+<split2>`, `<pkg>/dev|doc|src|all`, `<pkg>/<subpath>`, and `.../nd`.
+- **Flags**: `-v`/`--verbose` (show already-installed deps), `-j`/`--jobs <N>` (parallel workers), `--offline`, `--allow-downgrade`, `-V`/`--version`.
+- **Generations & health**: `unyp status`, `unyp rollback [gen]`, `unyp clean [keep]`, `unyp verify`.
+
+## Documentation
+
+For repository rules, architecture internals, and CLI UX conventions, see [AGENTS.md](AGENTS.md) and [docs/INDEX.md](docs/INDEX.md).
 
 ## Ecosystem
 
-- **[unypkg/root](https://github.com/unypkg/root)** — *the roots*: bootstrap toolchain and `/uny` base rootfs (`seedling`, `sapling`, `trunk`).
-- **[unypkg/tree](https://github.com/unypkg/tree)** — *the branches & buds*: package recipes, build tooling, and harvest indices.
-- **[unypkg/fruits](https://github.com/unypkg/fruits)** — *the harvest*: centralized split `.tar.zst` binary packages.
-- **[unypkg/unypkg](https://github.com/unypkg/unypkg)** — *the gardener*: `unyp` and `unyc`.
+| Repository | Role |
+| :--- | :--- |
+| [unypkg/root](https://github.com/unypkg/root) | *The roots*: bootstrap toolchain and `/uny` base rootfs (`seedling`, `sapling`, `trunk`). |
+| [unypkg/tree](https://github.com/unypkg/tree) | *The branches & bloom*: split package recipes (`bloom/`), build/DAG tooling (`tend/`), and signed indices (`harvest/`). |
+| [unypkg/pollen](https://github.com/unypkg/pollen) | *The pollen*: immutable, reproducible vendored source tarballs (GitHub Releases archive). |
+| [unypkg/fruits](https://github.com/unypkg/fruits) | *The harvest*: centralized, immutable split `.tar.zst` binary packages and `.sha256` checksums. |
+| [unypkg/unypkg](https://github.com/unypkg/unypkg) | *The gardener*: pure POSIX `sh` package manager (`unyp`) and chroot runner (`unyc`). |
+| [unypkg/.github](https://github.com/unypkg/.github) | *Org profile*: GitHub organization banner and profile README. |
