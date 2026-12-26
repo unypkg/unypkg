@@ -911,7 +911,9 @@ unyp_autoremove() {
             _removed=$((_removed + 1))
         done
     done
-    [ "$_removed" -eq 0 ] && echo "No superseded package versions to remove."
+    if [ "$_removed" -eq 0 ]; then
+        echo "No superseded package versions to remove."
+    fi
 }
 
 unyp_verify() {
