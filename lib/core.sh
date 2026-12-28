@@ -15,9 +15,39 @@ uny_latest_pkg_ver() {
     basename "$_dir"
 }
 
+uny_glibc_loader_name() {
+    _arch="${1:-$(uname -m)}"
+    case "$_arch" in
+        x86_64 | amd64) printf 'ld-linux-x86-64.so.2\n' ;;
+        aarch64 | arm64) printf 'ld-linux-aarch64.so.1\n' ;;
+        *)
+            echo "ERROR: Unsupported architecture for glibc dynamic linker: $_arch" >&2
+            return 1
+            ;;
+    esac
+}
+
+uny_is_glibc_soname() {
+    case "$1" in
+        ld-linux-x86-64.so.2 | ld-linux-aarch64.so.1 | libc.so.6 | libm.so.6 | \
+            libdl.so.2 | libpthread.so.0 | librt.so.1 | libresolv.so.2 | \
+            libutil.so.1 | libanl.so.1 | libmvec.so.1 | libnss_*.so.* | \
+            libBrokenLocale.so.1 | libnsl.so.1 | libthread_db.so.1 | libpcprofile.so)
+            return 0
+            ;;
+        *) return 1 ;;
+    esac
+}
+
 uny_glibc_ld() {
+    _ld_name="$(uny_glibc_loader_name)" || return 1
+    _nux_dir="$(uny_nux_path)"
+    if [ -e "${_nux_dir}/glibc/${_ld_name}" ]; then
+        printf '%s\n' "${_nux_dir}/glibc/${_ld_name}"
+        return 0
+    fi
     _glibc_dir="$(uny_latest_pkg_dir glibc)" || return 1
-    _ld_path="${_glibc_dir}/lib/ld-linux-x86-64.so.2"
+    _ld_path="${_glibc_dir}/lib/${_ld_name}"
     [ -e "$_ld_path" ] && printf '%s\n' "$_ld_path"
 }
 
@@ -102,7 +132,7 @@ uny_materialize_generation() {
     _tmp_gen="/uny/ver/${_gen_name}.tmp.$$"
 
     rm -rf "$_tmp_gen"
-    mkdir -p "$_tmp_gen/bin"
+    mkdir -p "$_tmp_gen/bin" "$_tmp_gen/glibc"
 
     _excl_file="${_tmp_gen}/.excl"
     _local_specs_file="${_tmp_gen}/.local_specs"
@@ -114,23 +144,23 @@ uny_materialize_generation() {
     if [ -f "$_local_file" ]; then
         while read -r _op _spec _rest; do
             case "$_op" in
-            "" | \#*) continue ;;
-            -) printf '%s\n' "${_spec#unypkg/}" >>"$_excl_file" ;;
-            +)
-                _rel="${_spec#unypkg/}"
-                case "$_rel" in
-                */*)
-                    _name="${_rel%%/*}"
-                    _prefix="${_rel#*/}"
-                    _best="$(find "/uny/pkg/$_name" -mindepth 1 -maxdepth 1 -type d -name "${_prefix}*" -exec basename {} \; 2>/dev/null | sort -V | tail -n 1)"
-                    [ -n "$_best" ] && printf '%s\n' "${_name}/${_best}" >>"$_local_specs_file"
+                "" | \#*) continue ;;
+                -) printf '%s\n' "${_spec#unypkg/}" >>"$_excl_file" ;;
+                +)
+                    _rel="${_spec#unypkg/}"
+                    case "$_rel" in
+                        */*)
+                            _name="${_rel%%/*}"
+                            _prefix="${_rel#*/}"
+                            _best="$(find "/uny/pkg/$_name" -mindepth 1 -maxdepth 1 -type d -name "${_prefix}*" -exec basename {} \; 2>/dev/null | sort -V | tail -n 1)"
+                            [ -n "$_best" ] && printf '%s\n' "${_name}/${_best}" >>"$_local_specs_file"
+                            ;;
+                        *)
+                            _best="$(uny_latest_pkg_ver "$_rel" 2>/dev/null || true)"
+                            [ -n "$_best" ] && printf '%s\n' "${_rel}/${_best}" >>"$_local_specs_file"
+                            ;;
+                    esac
                     ;;
-                *)
-                    _best="$(uny_latest_pkg_ver "$_rel" 2>/dev/null || true)"
-                    [ -n "$_best" ] && printf '%s\n' "${_rel}/${_best}" >>"$_local_specs_file"
-                    ;;
-                esac
-                ;;
             esac
         done <"$_local_file"
     fi
@@ -162,8 +192,12 @@ uny_materialize_generation() {
         cat "$_local_specs_file" >>"$_specs_file"
     fi
 
+    _glibc_spec=""
     while IFS= read -r _rel_spec; do
         [ -n "$_rel_spec" ] || continue
+        case "$_rel_spec" in
+            glibc/*) _glibc_spec="$_rel_spec" ;;
+        esac
         _pkg_dir="/uny/pkg/$_rel_spec"
         [ -d "$_pkg_dir/bin" ] || continue
         for _item in "$_pkg_dir/bin"/*; do
@@ -173,6 +207,25 @@ uny_materialize_generation() {
             ln -s "$_item" "$_tmp_gen/bin/$_bname"
         done
     done <"$_specs_file"
+
+    # Populate /uny/ver/<gen>/glibc exclusively with the active glibc runtime files.
+    if [ -z "$_glibc_spec" ] && [ -d /uny/pkg/glibc ]; then
+        _glibc_ver="$(uny_latest_pkg_ver glibc 2>/dev/null || true)"
+        [ -n "$_glibc_ver" ] && _glibc_spec="glibc/${_glibc_ver}"
+    fi
+    if [ -n "$_glibc_spec" ] && [ -d "/uny/pkg/${_glibc_spec}/lib" ]; then
+        _glibc_lib="/uny/pkg/${_glibc_spec}/lib"
+        for _gitem in "$_glibc_lib"/*; do
+            [ -e "$_gitem" ] || [ -L "$_gitem" ] || continue
+            _gname="$(basename "$_gitem")"
+            if [ "$_gname" = "gconv" ] || uny_is_glibc_soname "$_gname"; then
+                rm -f "$_tmp_gen/glibc/$_gname"
+                ln -s "$_gitem" "$_tmp_gen/glibc/$_gname"
+            fi
+        done
+    fi
+
+    cp -f "$_specs_file" "$_tmp_gen/manifest"
 
     if [ ! -e "$_tmp_gen/bin/which" ] && [ -x /uny/pkg/unypkg/bin/which ]; then
         rm -f "$_tmp_gen/bin/which"
@@ -187,6 +240,67 @@ uny_materialize_generation() {
     rm -rf "/uny/ver/${_gen_name}"
     mv -Tf "$_tmp_gen" "/uny/ver/${_gen_name}"
     uny_atomic_switch_gen "$_gen_name"
+}
+
+uny_repair_dep_links() {
+    _gen_manifest="${1:-}"
+    _relinked=0
+    _preserved=0
+
+    for _dlink in /uny/pkg/*/*/dep/*; do
+        [ -L "$_dlink" ] || continue
+        _soname="$(basename "$_dlink")"
+        if uny_is_glibc_soname "$_soname"; then
+            continue
+        fi
+        _target="$(readlink "$_dlink" 2>/dev/null || true)"
+        case "$_target" in
+            /uny/pkg/*/*/*) _rel="${_target#/uny/pkg/}" ;;
+            /pkg/*/*/*) _rel="${_target#/pkg/}" ;;
+            *) continue ;;
+        esac
+        _dep_pkg="${_rel%%/*}"
+        _dep_rest="${_rel#*/}"
+        _old_ver="${_dep_rest%%/*}"
+        _subpath="${_dep_rest#*/}"
+        [ -n "$_dep_pkg" ] && [ -n "$_old_ver" ] && [ -n "$_subpath" ] || continue
+
+        _new_ver=""
+        if [ -n "$_gen_manifest" ] && [ -s "$_gen_manifest" ]; then
+            _new_ver="$(awk -v p="$_dep_pkg" '
+                {
+                    rel = $1
+                    sub(/^unypkg\//, "", rel)
+                    idx = index(rel, "/")
+                    if (idx > 0 && substr(rel, 1, idx - 1) == p) {
+                        v = substr(rel, idx + 1)
+                    }
+                }
+                END { if (v != "") print v }
+            ' "$_gen_manifest")"
+        fi
+        if [ -z "$_new_ver" ]; then
+            _new_ver="$(uny_latest_pkg_ver "$_dep_pkg" 2>/dev/null || true)"
+        fi
+        [ -n "$_new_ver" ] && [ "$_new_ver" != "$_old_ver" ] || continue
+
+        _cand="/uny/pkg/${_dep_pkg}/${_new_ver}/${_subpath}"
+        if [ ! -e "$_cand" ] && [ -e "/uny/pkg/${_dep_pkg}/${_new_ver}/lib/${_soname}" ]; then
+            _cand="/uny/pkg/${_dep_pkg}/${_new_ver}/lib/${_soname}"
+        fi
+        if [ -e "$_cand" ]; then
+            rm -f "${_dlink}.tmp"
+            ln -s "$_cand" "${_dlink}.tmp"
+            mv -Tf "${_dlink}.tmp" "$_dlink"
+            _relinked=$((_relinked + 1))
+        else
+            _preserved=$((_preserved + 1))
+        fi
+    done
+
+    if [ "$_relinked" -gt 0 ] || [ "$_preserved" -gt 0 ]; then
+        echo "dep/ maintenance: relinked=$_relinked preserved_abi_old=$_preserved"
+    fi
 }
 
 uny_http_get() {
@@ -328,16 +442,16 @@ _uny_detect_shells() {
         _s="${1##*/}"
         [ -n "$_s" ] || return 0
         case " $_shells " in
-        *" $_s "*) ;;
-        *) _shells="${_shells:+$_shells }$_s" ;;
+            *" $_s "*) ;;
+            *) _shells="${_shells:+$_shells }$_s" ;;
         esac
     }
 
     if [ -r /etc/shells ]; then
         while IFS= read -r _line; do
             case "$_line" in
-            "" | \#*) continue ;;
-            *) _add_sh "$_line" ;;
+                "" | \#*) continue ;;
+                *) _add_sh "$_line" ;;
             esac
         done </etc/shells
     fi
@@ -346,8 +460,8 @@ _uny_detect_shells() {
         while IFS=: read -r _u _p _uid _gid _g _h _sh; do
             [ -n "$_sh" ] || continue
             case "$_sh" in
-            */nologin | */false | */sync | */halt | */shutdown) continue ;;
-            *) _add_sh "$_sh" ;;
+                */nologin | */false | */sync | */halt | */shutdown) continue ;;
+                *) _add_sh "$_sh" ;;
             esac
         done </etc/passwd
     fi
@@ -377,17 +491,17 @@ EOF
             chmod 644 /etc/profile.d/unypkg.sh 2>/dev/null || true
         fi
         case " $_detected_shells " in
-        *" csh "* | *" tcsh "*)
-            if [ ! -e /etc/profile.d/unypkg.csh ]; then
-                cat >/etc/profile.d/unypkg.csh <<'EOF'
+            *" csh "* | *" tcsh "*)
+                if [ ! -e /etc/profile.d/unypkg.csh ]; then
+                    cat >/etc/profile.d/unypkg.csh <<'EOF'
 # Added by unypkg
 if ( "${PATH}" !~ */uny/nux/bin* ) then
     setenv PATH "/uny/nux/bin:${PATH}"
 endif
 EOF
-                chmod 644 /etc/profile.d/unypkg.csh 2>/dev/null || true
-            fi
-            ;;
+                    chmod 644 /etc/profile.d/unypkg.csh 2>/dev/null || true
+                fi
+                ;;
         esac
     fi
 
@@ -452,29 +566,29 @@ EOF
         while IFS=: read -r _u _p _uid _gid _g _home _sh; do
             [ -n "$_home" ] && [ "$_home" != "/" ] && [ -d "$_home" ] || continue
             case "$_sh" in
-            "" | */nologin | */false | */sync | */halt | */shutdown) continue ;;
+                "" | */nologin | */false | */sync | */halt | */shutdown) continue ;;
             esac
             _sh_name="${_sh##*/}"
             _uny_append_path_posix "$_home/.profile"
             case "$_sh_name" in
-            bash)
-                for _rc in "$_home/.bashrc" "$_home/.bash_profile" "$_home/.bash_login"; do
-                    _uny_append_path_posix "$_rc"
-                done
-                ;;
-            zsh)
-                for _rc in "$_home/.zshenv" "$_home/.zprofile" "$_home/.zshrc"; do
-                    _uny_append_path_posix "$_rc"
-                done
-                ;;
-            fish)
-                _uny_append_path_fish "$_home/.config/fish/config.fish"
-                ;;
-            csh | tcsh)
-                for _rc in "$_home/.cshrc" "$_home/.tcshrc" "$_home/.login"; do
-                    _uny_append_path_csh "$_rc"
-                done
-                ;;
+                bash)
+                    for _rc in "$_home/.bashrc" "$_home/.bash_profile" "$_home/.bash_login"; do
+                        _uny_append_path_posix "$_rc"
+                    done
+                    ;;
+                zsh)
+                    for _rc in "$_home/.zshenv" "$_home/.zprofile" "$_home/.zshrc"; do
+                        _uny_append_path_posix "$_rc"
+                    done
+                    ;;
+                fish)
+                    _uny_append_path_fish "$_home/.config/fish/config.fish"
+                    ;;
+                csh | tcsh)
+                    for _rc in "$_home/.cshrc" "$_home/.tcshrc" "$_home/.login"; do
+                        _uny_append_path_csh "$_rc"
+                    done
+                    ;;
             esac
         done </etc/passwd
     fi
