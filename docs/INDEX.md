@@ -9,6 +9,7 @@
 
 ## Context Log (Reverse-Chronological)
 
+- **2026-12-28** — Added arch-aware `uny_glibc_loader_name` / `uny_is_glibc_soname` helpers, `/uny/ver/<gen>/glibc` generation dir (exposed at `/uny/nux/glibc`, `glibc`-only invariant), `uny_repair_dep_links` (ABI-compatible relinking + rollback), live `dep/` target protection in `unyp_autoremove`, and `/uny/nux/glibc` checks in `unyp_verify` (`445d58b`).
 - **2026-12-19** — Added phase-weighted live progress bar (0–100% weighting) and slow-download byte progress in `lib/install.sh` (`2cd6642`).
 - **2026-12-19** — Eliminated live TTY flicker with `cmp -s` diff-skip, per-line `\033[K`, and synchronized output (`\033[?2026h`/`l`) (`f289337`, `7ea335f`).
 - **2026-12-19** — Added fixed-height live progress header (`<done>/<total>`), aligned rows, multi-owner dependency tracking (`(owner)`/`(shared)`), and flat `Dependencies installed` block with `0644` index permissions (`b46065d`, `e86d78b`, `4512e97`, `a9e6691`, `9e8c504`).
