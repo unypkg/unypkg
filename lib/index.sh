@@ -187,11 +187,296 @@ uny_fetch_index_file() {
     return 0
 }
 
+uny_verify_index_with_pubkey() {
+    _vp_idx="$1"
+    _vp_sig="$2"
+    _vp_name="$3"
+    _vp_pubkey="$4"
+    _vp_repo="${5:-default}"
+
+    if [ ! -s "$_vp_pubkey" ]; then
+        echo "ERROR: Repo '${_vp_repo}': public key file not found or empty: ${_vp_pubkey}" >&2
+        return 1
+    fi
+    _rsign_bin="$(uny_find_rsign)" || {
+        echo "ERROR: rsign binary not found; cannot verify index signature for repo '${_vp_repo}'." >&2
+        return 1
+    }
+    if [ ! -s "$_vp_sig" ]; then
+        echo "ERROR: Repo '${_vp_repo}': missing signature file for ${_vp_name}." >&2
+        return 1
+    fi
+    if ! "$_rsign_bin" verify "$_vp_idx" -p "$_vp_pubkey" -x "$_vp_sig" -q 2>/dev/null; then
+        echo "ERROR: Repo '${_vp_repo}': signature verification failed for ${_vp_name}." >&2
+        return 1
+    fi
+
+    _vp_ts="$(awk '
+        /^trusted comment:/ {
+            for (i = 1; i <= NF; i++) {
+                if ($i ~ /^ts=/) { print substr($i, 4); exit }
+            }
+        }
+    ' "$_vp_sig")"
+    if [ -n "$_vp_ts" ]; then
+        case "$_vp_ts" in
+            *[!0-9]*)
+                echo "ERROR: Repo '${_vp_repo}': invalid timestamp in trusted comment for ${_vp_name}." >&2
+                return 1
+                ;;
+        esac
+        _vp_ts_dir="$(uny_repos_cache_dir)/${_vp_repo}"
+        _vp_ts_file="${_vp_ts_dir}/${_vp_name}.ts"
+        if [ "${UNY_ALLOW_DOWNGRADE:-0}" != "1" ] && [ -s "$_vp_ts_file" ]; then
+            _vp_prev="$(cat "$_vp_ts_file" 2>/dev/null || echo 0)"
+            case "$_vp_prev" in
+                "" | *[!0-9]*) _vp_prev=0 ;;
+            esac
+            if [ "$_vp_ts" -lt "$_vp_prev" ]; then
+                echo "ERROR: Repo '${_vp_repo}': index rollback rejected (ts=${_vp_ts} < ${_vp_prev}). Pass --allow-downgrade to override." >&2
+                return 1
+            fi
+        fi
+        mkdir -p "$_vp_ts_dir"
+        printf '%s\n' "$_vp_ts" >"$_vp_ts_file"
+    fi
+    return 0
+}
+
+uny_refresh_single_repo() {
+    _rsr_name="$1"
+    _rsr_url="${2%/}"
+    _rsr_pubkey="$3"
+    _rsr_token="$4"
+
+    _rsr_cache="$(uny_repos_cache_dir)/${_rsr_name}"
+    mkdir -p "$_rsr_cache" /uny/tmp
+    _rsr_idx="${_rsr_cache}/fresh-fruits.idx"
+    _rsr_sig="${_rsr_cache}/fresh-fruits.idx.sig"
+    _rsr_etag="${_rsr_cache}/fresh-fruits.idx.etag"
+
+    _rsr_tmp_idx="${_rsr_cache}/.fresh-fruits.idx.tmp.$$"
+    _rsr_tmp_sig="${_rsr_cache}/.fresh-fruits.idx.sig.tmp.$$"
+    _rsr_tmp_hdr="${_rsr_cache}/.fresh-fruits.idx.hdr.tmp.$$"
+    rm -f "$_rsr_tmp_idx" "$_rsr_tmp_sig" "$_rsr_tmp_hdr"
+
+    case "$_rsr_url" in
+        file://*)
+            _rsr_dir="${_rsr_url#file://}"
+            if [ ! -f "${_rsr_dir}/fresh-fruits.idx" ]; then
+                echo "ERROR: Repo '${_rsr_name}': missing ${_rsr_dir}/fresh-fruits.idx" >&2
+                return 1
+            fi
+            _rsr_src_sig=""
+            if [ -f "${_rsr_dir}/fresh-fruits.idx.sig" ]; then
+                _rsr_src_sig="${_rsr_dir}/fresh-fruits.idx.sig"
+            elif [ -f "${_rsr_dir}/fresh-fruits.idx.minisig" ]; then
+                _rsr_src_sig="${_rsr_dir}/fresh-fruits.idx.minisig"
+            else
+                echo "ERROR: Repo '${_rsr_name}': missing signature file (.sig or .minisig) in ${_rsr_dir}" >&2
+                return 1
+            fi
+            cp -f "${_rsr_dir}/fresh-fruits.idx" "$_rsr_tmp_idx" || return 1
+            cp -f "$_rsr_src_sig" "$_rsr_tmp_sig" || {
+                rm -f "$_rsr_tmp_idx"
+                return 1
+            }
+            if ! uny_verify_index_with_pubkey "$_rsr_tmp_idx" "$_rsr_tmp_sig" "fresh-fruits.idx" "$_rsr_pubkey" "$_rsr_name"; then
+                rm -f "$_rsr_tmp_idx" "$_rsr_tmp_sig"
+                return 1
+            fi
+            chmod 0644 "$_rsr_tmp_idx" "$_rsr_tmp_sig" 2>/dev/null || true
+            mv -f "$_rsr_tmp_idx" "$_rsr_idx"
+            mv -f "$_rsr_tmp_sig" "$_rsr_sig"
+            return 0
+            ;;
+    esac
+
+    _rsr_prev_etag=""
+    if [ -s "$_rsr_idx" ] && [ -s "$_rsr_sig" ] && [ -s "$_rsr_etag" ]; then
+        _rsr_prev_etag="$(cat "$_rsr_etag" 2>/dev/null || true)"
+    fi
+
+    if ! uny_repo_fetch "${_rsr_url}/fresh-fruits.idx" "$_rsr_tmp_idx" "$_rsr_tmp_hdr" "$_rsr_token" "$_rsr_name" "$_rsr_prev_etag" 0; then
+        rm -f "$_rsr_tmp_idx" "$_rsr_tmp_sig" "$_rsr_tmp_hdr"
+        return 1
+    fi
+
+    if [ "${_UNY_LAST_HTTP_CODE:-}" = "304" ] && [ -s "$_rsr_idx" ]; then
+        rm -f "$_rsr_tmp_idx" "$_rsr_tmp_sig" "$_rsr_tmp_hdr"
+        return 0
+    fi
+
+    if [ "${_UNY_LAST_HTTP_CODE:-}" != "200" ] || [ ! -s "$_rsr_tmp_idx" ]; then
+        rm -f "$_rsr_tmp_idx" "$_rsr_tmp_sig" "$_rsr_tmp_hdr"
+        echo "ERROR: Repo '${_rsr_name}': failed to fetch fresh-fruits.idx (HTTP ${_UNY_LAST_HTTP_CODE:-000})." >&2
+        return 1
+    fi
+
+    _rsr_new_etag="$(awk 'tolower($1) == "etag:" { sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); print; exit }' "$_rsr_tmp_hdr" 2>/dev/null || true)"
+    rm -f "$_rsr_tmp_hdr"
+
+    if ! uny_repo_fetch "${_rsr_url}/fresh-fruits.idx.sig" "$_rsr_tmp_sig" "" "$_rsr_token" "$_rsr_name" "" 0; then
+        if [ "${_UNY_LAST_HTTP_CODE:-}" = "401" ]; then
+            rm -f "$_rsr_tmp_idx" "$_rsr_tmp_sig"
+            return 1
+        fi
+        if ! uny_repo_fetch "${_rsr_url}/fresh-fruits.idx.minisig" "$_rsr_tmp_sig" "" "$_rsr_token" "$_rsr_name" "" 0; then
+            rm -f "$_rsr_tmp_idx" "$_rsr_tmp_sig"
+            echo "ERROR: Repo '${_rsr_name}': failed to download fresh-fruits.idx.sig." >&2
+            return 1
+        fi
+    fi
+
+    if ! uny_verify_index_with_pubkey "$_rsr_tmp_idx" "$_rsr_tmp_sig" "fresh-fruits.idx" "$_rsr_pubkey" "$_rsr_name"; then
+        rm -f "$_rsr_tmp_idx" "$_rsr_tmp_sig"
+        return 1
+    fi
+
+    chmod 0644 "$_rsr_tmp_idx" "$_rsr_tmp_sig" 2>/dev/null || true
+    mv -f "$_rsr_tmp_idx" "$_rsr_idx"
+    mv -f "$_rsr_tmp_sig" "$_rsr_sig"
+    if [ -n "$_rsr_new_etag" ]; then
+        printf '%s\n' "$_rsr_new_etag" >"${_rsr_etag}.tmp.$$"
+        chmod 0644 "${_rsr_etag}.tmp.$$" 2>/dev/null || true
+        mv -f "${_rsr_etag}.tmp.$$" "$_rsr_etag"
+    fi
+    return 0
+}
+
+# Merge all enabled repos' verified cached indexes into /uny/cache/fresh-fruits.idx.
+# Later lexical .conf files win on identical P: + V:.
+# Tags each stanza with X-Repo:<name> and resolves relative or omitted U: against repo_url.
+uny_merge_repo_indexes() {
+    mkdir -p /uny/cache /uny/tmp
+    _mri_repos_list="/uny/tmp/.uny_repos.$$"
+    _mri_raw="/uny/tmp/.uny_merged_raw.$$"
+    _mri_out="/uny/tmp/.uny_merged_out.$$"
+    : >"$_mri_raw"
+
+    uny_list_enabled_repos >"$_mri_repos_list" || {
+        rm -f "$_mri_repos_list" "$_mri_raw" "$_mri_out"
+        return 1
+    }
+
+    while IFS='	' read -r _m_name _m_url _m_pub _m_tok; do
+        [ -n "$_m_name" ] || continue
+        _m_idx="$(uny_repos_cache_dir)/${_m_name}/fresh-fruits.idx"
+        [ -s "$_m_idx" ] || continue
+        awk -v rname="$_m_name" -v rurl="${_m_url%/}" '
+            BEGIN { RS=""; FS="\n" }
+            {
+                p=""; v=""; u=""; has_u=0; has_r=0
+                out=""
+                for (i = 1; i <= NF; i++) {
+                    line = $i
+                    if (line == "") continue
+                    if (substr(line, 1, 2) == "P:") p = substr(line, 3)
+                    else if (substr(line, 1, 2) == "V:") v = substr(line, 3)
+                    else if (substr(line, 1, 2) == "U:") {
+                        u = substr(line, 3)
+                        has_u = 1
+                        if (u ~ /^https?:\/\// || u ~ /^file:\/\//) {
+                            # Keep absolute URL as-is
+                        } else if (u != "") {
+                            sub(/^\//, "", u)
+                            line = "U:" rurl "/" u
+                        } else {
+                            line = "U:" rurl "/fruits/" p "/" v ".tar.zst"
+                        }
+                    } else if (substr(line, 1, 7) == "X-Repo:") {
+                        has_r = 1
+                        line = "X-Repo:" rname
+                    }
+                    out = (out == "" ? line : out "\n" line)
+                }
+                if (p == "" || v == "") next
+                if (!has_u) {
+                    out = out "\nU:" rurl "/fruits/" p "/" v ".tar.zst"
+                }
+                if (!has_r) {
+                    out = out "\nX-Repo:" rname
+                }
+                print out "\n"
+            }
+        ' "$_m_idx" >>"$_mri_raw"
+    done <"$_mri_repos_list"
+    rm -f "$_mri_repos_list"
+
+    # Deduplicate so later lexical repo wins on identical P: + V:.
+    awk '
+        BEGIN { RS=""; FS="\n"; n=0 }
+        {
+            p=""; v=""
+            for (i = 1; i <= NF; i++) {
+                if (substr($i, 1, 2) == "P:") p = substr($i, 3)
+                else if (substr($i, 1, 2) == "V:") v = substr($i, 3)
+            }
+            if (p == "" || v == "") next
+            k = p "/" v
+            if (!(k in idx)) {
+                idx[k] = ++n
+                keys[n] = k
+            }
+            stanza[k] = $0
+        }
+        END {
+            for (i = 1; i <= n; i++) {
+                print stanza[keys[i]]
+                if (i < n) print ""
+            }
+        }
+    ' "$_mri_raw" >"$_mri_out"
+    rm -f "$_mri_raw"
+
+    chmod 0644 "$_mri_out" 2>/dev/null || true
+    mv -f "$_mri_out" /uny/cache/fresh-fruits.idx
+    cp -f /uny/cache/fresh-fruits.idx /uny/cache/fruits.idx
+    chmod 0644 /uny/cache/fruits.idx 2>/dev/null || true
+    return 0
+}
+
 uny_refresh_index() {
     _UNY_INDEX_CHANGED=0
     _ri_prev="/tmp/.uny_idx_prev.$$"
     rm -f "$_ri_prev"
     [ -f /uny/cache/fresh-fruits.idx ] && cp -f /uny/cache/fresh-fruits.idx "$_ri_prev"
+
+    if uny_repo_has_confs; then
+        _ri_list="/tmp/.uny_repos_ref.$$"
+        uny_list_enabled_repos >"$_ri_list" || {
+            rm -f "$_ri_prev" "$_ri_list"
+            export _UNY_INDEX_CHANGED
+            return 1
+        }
+        _ri_rc=0
+        while IFS='	' read -r _r_name _r_url _r_pub _r_tok; do
+            [ -n "$_r_name" ] || continue
+            if ! uny_refresh_single_repo "$_r_name" "$_r_url" "$_r_pub" "$_r_tok"; then
+                _ri_rc=1
+                break
+            fi
+        done <"$_ri_list"
+        rm -f "$_ri_list"
+        if [ "$_ri_rc" -ne 0 ]; then
+            rm -f "$_ri_prev"
+            export _UNY_INDEX_CHANGED
+            return 1
+        fi
+        uny_merge_repo_indexes || {
+            rm -f "$_ri_prev"
+            export _UNY_INDEX_CHANGED
+            return 1
+        }
+        if [ ! -f "$_ri_prev" ] || ! cmp -s "$_ri_prev" /uny/cache/fresh-fruits.idx; then
+            _UNY_INDEX_CHANGED=1
+        fi
+        rm -f "$_ri_prev"
+        _UNY_INDEX_REFRESHED=1
+        export _UNY_INDEX_CHANGED
+        return 0
+    fi
+
     if uny_fetch_index_file "fresh-fruits.idx" "/uny/cache/fresh-fruits.idx"; then
         if [ ! -f "$_ri_prev" ] || ! cmp -s "$_ri_prev" /uny/cache/fresh-fruits.idx; then
             _UNY_INDEX_CHANGED=1
@@ -496,39 +781,120 @@ $(echo "$tags_page" | grep -o "/${repo_ns}/releases/tag/[^\"]*" | sed "s|/${repo
     download_url="https://github.com/${repo_ns}/releases/download/$pkg_release"
 }
 
+# Look up auth token_file for a download URL by matching enabled repo prefixes.
+uny_token_file_for_url() {
+    _tfu_url="$1"
+    uny_repo_has_confs || return 0
+    uny_list_enabled_repos 2>/dev/null | awk -F'\t' -v u="$_tfu_url" '
+        $2 != "" && $4 != "" && index(u, $2 "/") == 1 {
+            if (length($2) > best_len) {
+                best_len = length($2)
+                best_tok = $4
+                best_repo = $1
+            }
+        }
+        END {
+            if (best_tok != "") print best_repo "\t" best_tok
+        }
+    '
+}
+
+# Look up expected SHA-256 hex digest from active index H: field for a given asset.
+uny_index_asset_sha256() {
+    _ias_pkg="$1"
+    _ias_ver="$2"
+    _ias_split="${3:-run}"
+    _ias_idx="$(uny_active_index_file 2>/dev/null || true)"
+    [ -n "$_ias_idx" ] && [ -s "$_ias_idx" ] || return 1
+    awk -v p="$_ias_pkg" -v v="$_ias_ver" -v sp="$_ias_split" '
+        BEGIN { RS=""; FS="\n" }
+        {
+            cp=""; cv=""; ch=""
+            for (i = 1; i <= NF; i++) {
+                if (substr($i, 1, 2) == "P:") cp = substr($i, 3)
+                else if (substr($i, 1, 2) == "V:") cv = substr($i, 3)
+                else if (substr($i, 1, 2) == "H:") ch = substr($i, 3)
+            }
+            if (cp == p && cv == v && ch != "") {
+                n = split(ch, arr, " ")
+                for (j = 1; j <= n; j++) {
+                    eq = index(arr[j], "=")
+                    if (eq > 0 && substr(arr[j], 1, eq - 1) == sp) {
+                        print substr(arr[j], eq + 1)
+                        exit
+                    }
+                }
+            }
+        }
+    ' "$_ias_idx"
+}
+
 fetch_cached_fruit() {
     asset_name="$1"
     cache_file="/uny/cache/pkg/${asset_name}"
     mkdir -p /uny/cache/pkg
-    if [ ! -s "$cache_file" ]; then
-        _fc_max=3
-        _fc_try=1
-        _fc_hdr=""
-        if [ -n "${UNY_STATE_FILE:-}" ]; then
-            _fc_hdr="${UNY_STATE_FILE}.hdr"
-        fi
-        while [ "$_fc_try" -le "$_fc_max" ]; do
-            tmp_dl="$(mktemp "${cache_file}.tmp.XXXXXX")" || tmp_dl="${cache_file}.tmp.$$.${_fc_try}"
-            if [ -n "${UNY_STATE_FILE:-}" ]; then
-                rm -f "$_fc_hdr"
-                _fc_start="$(date +%s 2>/dev/null || echo 0)"
-                printf '%s: Downloading\t%s\t%s\t%s\n' "${_dl_prefix:-${pkg}-${pkgver}}" "$tmp_dl" "$_fc_hdr" "$_fc_start" >"${UNY_STATE_FILE}.tmp" && mv -f "${UNY_STATE_FILE}.tmp" "$UNY_STATE_FILE"
-            fi
-            if uny_http_get "${download_url}/${asset_name}" "$tmp_dl" "$_fc_hdr" 2>/dev/null && [ -s "$tmp_dl" ]; then
-                mv -f "$tmp_dl" "$cache_file"
-                [ -n "$_fc_hdr" ] && rm -f "$_fc_hdr"
+    if [ -s "$cache_file" ]; then
+        return 0
+    fi
+
+    # If download_url already points directly at the archive file (private channel), use it as-is.
+    case "$download_url" in
+        *"/${asset_name}") _fc_url="$download_url" ;;
+        *) _fc_url="${download_url}/${asset_name}" ;;
+    esac
+
+    _fc_repo="default"
+    _fc_tok_file=""
+    _fc_match="$(uny_token_file_for_url "$_fc_url" 2>/dev/null || true)"
+    if [ -n "$_fc_match" ]; then
+        _fc_repo="$(printf '%s' "$_fc_match" | cut -f1)"
+        _fc_tok_file="$(printf '%s' "$_fc_match" | cut -f2)"
+    fi
+
+    _fc_part="${cache_file}.part"
+    _fc_hdr=""
+    if [ -n "${UNY_STATE_FILE:-}" ]; then
+        _fc_hdr="${UNY_STATE_FILE}.hdr"
+    fi
+
+    case "$_fc_url" in
+        file://*)
+            if uny_repo_fetch "$_fc_url" "$_fc_part" "" "" "$_fc_repo" "" 0 && [ -s "$_fc_part" ]; then
+                mv -f "$_fc_part" "$cache_file"
                 return 0
             fi
-            rm -f "$tmp_dl"
+            rm -f "$_fc_part"
+            return 1
+            ;;
+    esac
+
+    _fc_max=3
+    _fc_try=1
+    while [ "$_fc_try" -le "$_fc_max" ]; do
+        if [ -n "${UNY_STATE_FILE:-}" ]; then
+            rm -f "$_fc_hdr"
+            _fc_start="$(date +%s 2>/dev/null || echo 0)"
+            printf '%s: Downloading\t%s\t%s\t%s\n' "${_dl_prefix:-${pkg}-${pkgver}}" "$_fc_part" "$_fc_hdr" "$_fc_start" >"${UNY_STATE_FILE}.tmp" && mv -f "${UNY_STATE_FILE}.tmp" "$UNY_STATE_FILE"
+        fi
+        # Resumable download (-C -) with 416 stale-.part retry inside uny_repo_fetch.
+        if uny_repo_fetch "$_fc_url" "$_fc_part" "$_fc_hdr" "$_fc_tok_file" "$_fc_repo" "" 1 && [ -s "$_fc_part" ]; then
+            mv -f "$_fc_part" "$cache_file"
             [ -n "$_fc_hdr" ] && rm -f "$_fc_hdr"
-            if [ "$_fc_try" -lt "$_fc_max" ]; then
-                sleep $((_fc_try * 2))
-            fi
-            _fc_try=$((_fc_try + 1))
-        done
-        return 1
-    fi
-    return 0
+            return 0
+        fi
+        # Do not retry on HTTP 401 auth failure.
+        if [ "${_UNY_LAST_HTTP_CODE:-}" = "401" ]; then
+            rm -f "$_fc_part"
+            [ -n "$_fc_hdr" ] && rm -f "$_fc_hdr"
+            return 1
+        fi
+        [ -n "$_fc_hdr" ] && rm -f "$_fc_hdr"
+        if [ "$_fc_try" -lt "$_fc_max" ]; then
+            sleep $((_fc_try * 2))
+        fi
+        _fc_try=$((_fc_try + 1))
+    done
+    return 1
 }
 
 # Check if the harvest index advertises a given split in A: for pkg/ver.

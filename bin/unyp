@@ -9,6 +9,7 @@ unypkg_install_dir="$(
 
 . "$unypkg_install_dir"/lib/help.sh
 . "$unypkg_install_dir"/lib/core.sh
+. "$unypkg_install_dir"/lib/repos.sh
 . "$unypkg_install_dir"/lib/index.sh
 . "$unypkg_install_dir"/lib/install.sh
 

@@ -101,10 +101,21 @@ parse_pkg_options() {
 
 verify_cached_fruit() {
     _vcf_asset="$1"
+    _vcf_split="${2:-run}"
+    _vcf_idx_hash="$(uny_index_asset_sha256 "$pkg" "$pkgver" "$_vcf_split" 2>/dev/null || true)"
+    if [ -n "$_vcf_idx_hash" ]; then
+        _vcf_got_hash="$(sha256sum "/uny/cache/pkg/${_vcf_asset}" 2>/dev/null | awk '{print $1}')"
+        if [ "$_vcf_got_hash" != "$_vcf_idx_hash" ]; then
+            echo "Checksum verification failed for ${_vcf_asset} (expected ${_vcf_idx_hash}, got ${_vcf_got_hash})." >&2
+            rm -f "/uny/cache/pkg/${_vcf_asset}"
+            return 1
+        fi
+        return 0
+    fi
     if [ -s "/uny/cache/pkg/${pkg}-${pkgver}.sha256" ] || fetch_cached_fruit "${pkg}-${pkgver}.sha256"; then
         if grep -q " ${_vcf_asset}\$" "/uny/cache/pkg/${pkg}-${pkgver}.sha256"; then
             (cd /uny/cache/pkg && grep " ${_vcf_asset}\$" "${pkg}-${pkgver}.sha256" | sha256sum -c - >/dev/null 2>&1) || {
-                echo "Checksum verification failed for ${_vcf_asset}."
+                echo "Checksum verification failed for ${_vcf_asset}." >&2
                 rm -f "/uny/cache/pkg/${_vcf_asset}"
                 return 1
             }
@@ -132,7 +143,7 @@ extract_fruit_archive() {
         rm -f "${UNY_STATE_FILE}.hdr"
         printf '%s: Verifying...\n' "${_dl_prefix:-${pkg}-${pkgver}}" >"${UNY_STATE_FILE}.tmp" && mv -f "${UNY_STATE_FILE}.tmp" "$UNY_STATE_FILE"
     fi
-    verify_cached_fruit "$_efa_asset" || return 1
+    verify_cached_fruit "$_efa_asset" "${_efa_split:-run}" || return 1
     if [ -n "${UNY_STATE_FILE:-}" ]; then
         rm -f "${UNY_STATE_FILE}.hdr"
         printf '%s: Extracting...\n' "${_dl_prefix:-${pkg}-${pkgver}}" >"${UNY_STATE_FILE}.tmp" && mv -f "${UNY_STATE_FILE}.tmp" "$UNY_STATE_FILE"
@@ -240,6 +251,7 @@ extract_split_fruit() {
     fi
 
     _dl_prefix="${UNY_INDENT:-}${_esf_pkg}-${_esf_ver}:${_esf_split}"
+    _efa_split="$_esf_split"
     if ! extract_fruit_archive "$_esf_asset" "$_esf_dest" "$_esf_subpath"; then
         pkg="$_saved_pkg"
         pkgver="$_saved_ver"
@@ -381,7 +393,9 @@ uny_run_pkg_hook() {
     _hook_name="$3"
     _hook_dir="/uny/pkg/${_hook_pkg}/${_hook_ver}"
     _hook_script=""
-    if [ -f "${_hook_dir}/meta/${_hook_name}.sh" ]; then
+    if [ -x "${_hook_dir}/uny/${_hook_name}.sh" ]; then
+        _hook_script="${_hook_dir}/uny/${_hook_name}.sh"
+    elif [ -f "${_hook_dir}/meta/${_hook_name}.sh" ]; then
         _hook_script="${_hook_dir}/meta/${_hook_name}.sh"
     elif [ -f "${_hook_dir}/.uny/${_hook_name}.sh" ]; then
         _hook_script="${_hook_dir}/.uny/${_hook_name}.sh"
@@ -391,10 +405,12 @@ uny_run_pkg_hook() {
     _hook_interp="sh"
     read -r _first_line <"$_hook_script" 2>/dev/null || _first_line=""
     case "$_first_line" in
-    *bash*) command -v bash >/dev/null 2>&1 && _hook_interp="bash" ;;
+        *bash*) command -v bash >/dev/null 2>&1 && _hook_interp="bash" ;;
     esac
+    echo "Running ${_hook_name} hook for ${_hook_pkg}/${_hook_ver}: ${_hook_script}"
     UNY_PKG_NAME="$_hook_pkg" UNY_PKG_VER="$_hook_ver" UNY_PKG_DIR="$_hook_dir" \
-        "$_hook_interp" "$_hook_script"
+        "$_hook_interp" "$_hook_script" || return $?
+    echo "Finished ${_hook_name} hook for ${_hook_pkg}/${_hook_ver}."
 }
 
 # Default parallel worker count: min(nproc, 4) with /proc/cpuinfo fallback.
