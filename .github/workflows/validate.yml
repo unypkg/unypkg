@@ -35,6 +35,7 @@ jobs:
                     chmod +x /uny/pkg/unypkg/bin/unyp /uny/pkg/unypkg/bin/unyc
                     ln -sf /uny/pkg/unypkg/bin/unyp /usr/local/bin/unyp
                     ln -sf /uny/pkg/unypkg/bin/unyc /usr/local/bin/unyc
+                    export _UNY_SKIP_SELF_UPDATE=1
 
                     unyp update
                     unyp search yq
@@ -336,7 +337,7 @@ jobs:
                     rsign generate -p /tmp/filerepotest/priv.pub -s /tmp/filerepotest/priv.key --unencrypted
                     rsign sign /tmp/filerepotest/repo/fresh-fruits.idx -s /tmp/filerepotest/priv.key -x /tmp/filerepotest/repo/fresh-fruits.idx.sig -t "channel=unynux ts=6000"
                     printf "name=priv\nurl=file:///tmp/filerepotest/repo\npubkey=/tmp/filerepotest/priv.pub\nenabled=true\n" >/etc/unyp/repos.d/50-priv.conf
-                    sh -x /uny/pkg/unypkg/bin/unyp update 2>&1 || { echo "TEST5 UPDATE FAILED"; exit 1; }
+                    unyp update
                     unyp si privapp
                     grep -q "^post-install:/uny/pkg/privapp/0.1.0-1:/uny/ver/" /tmp/filerepotest/hook.log
                     /uny/nux/bin/privapp | grep -qx "privapp-ok"
