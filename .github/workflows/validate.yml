@@ -329,7 +329,7 @@ jobs:
                     echo "lug-extract-ok" >/tmp/lugtest/src/hello.txt
                     "${_orig_zstd}.bak" -c /tmp/lugtest/src/hello.txt >/dev/null
                     tar -cf - -C /tmp/lugtest/src . | "${_orig_zstd}.bak" -o /uny/cache/pkg/lug-test.tar.zst
-                    PATH=/usr/bin:/bin sh -c ". /uny/pkg/unypkg/lib/core.sh && . /uny/pkg/unypkg/lib/install.sh && extract_fruit_archive lug-test.tar.zst /tmp/lugtest/dst"
+                    PATH=/usr/bin:/bin sh -c ". /uny/pkg/unypkg/lib/core.sh && . /uny/pkg/unypkg/lib/index.sh && . /uny/pkg/unypkg/lib/install.sh && extract_fruit_archive lug-test.tar.zst /tmp/lugtest/dst"
                     grep -qx "lug-extract-ok" /tmp/lugtest/dst/hello.txt
                     mv "${_orig_zstd}.bak" "$_orig_zstd"
 
