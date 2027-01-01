@@ -9,6 +9,7 @@
 
 ## Context Log (Reverse-Chronological)
 
+- **2027-01-01** — Added vendor-neutral `unyp repo {list|add|rm}` CLI in `lib/repos.sh` / `bin/unyp` / `lib/help.sh` with `--token-stdin` (`0600`), TOFU `<url>/keys/current.pub` auto-fetch, and `--purge` option; extended `tests/test-multirepo.sh` (`1e5cf79`; CI run `53196072095`; `release` fast-forwarded to `main`).
 - **2027-01-01** — Added multi-repo `/etc/unyp/repos.d/*.conf` loader (`lib/repos.sh`, zero-config fallback to public `tree.unypkg.org`), strict `0400`/`0600` Bearer token validation fed exclusively via `curl --config -`, per-repo `ETag`/`304` caching under `/var/cache/unyp/repos/<name>/`, `file://` local bootstrap repos, cross-repo index merging & direct archive URL resolution, resumable `-C -` / `416` retry downloads, `uny/post-install.sh` hook execution after `/uny/nux` activation, and `tests/test-multirepo.sh` (`7e6ac28`, `0e20aa2`; CI run `53183101901`).
 - **2026-12-28** — Added arch-aware `uny_glibc_loader_name` / `uny_is_glibc_soname` helpers, `/uny/ver/<gen>/glibc` generation dir (exposed at `/uny/nux/glibc`, `glibc`-only invariant), `uny_repair_dep_links` (ABI-compatible relinking + rollback), live `dep/` target protection in `unyp_autoremove`, and `/uny/nux/glibc` checks in `unyp_verify` (`445d58b`).
 - **2026-12-19** — Added phase-weighted live progress bar (0–100% weighting) and slow-download byte progress in `lib/install.sh` (`2cd6642`).

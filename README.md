@@ -33,7 +33,7 @@ unyp install trunk
 
 | Path | Role |
 | :--- | :--- |
-| `bin/unyp` | Package manager CLI (`install`, `update`, `refresh`, `remove`, `search`, `info`, `sync`, `rollback`, `clean`, `verify`, `status`, `list`, `uu`). |
+| `bin/unyp` | Package manager CLI (`install`, `update`, `refresh`, `remove`, `search`, `info`, `repo`, `sync`, `rollback`, `clean`, `verify`, `status`, `list`, `uu`). |
 | `bin/unyc` | Chroot runner that mounts virtual filesystems and enters `/uny`. |
 | `bin/which`, `bin/ldd` | POSIX helper shims. |
 | `lib/` | Modular runtime helpers (`core.sh`, `index.sh`, `install.sh`, `help.sh`). |
