@@ -1,7 +1,7 @@
 # AGENTS.md — unypkg/unypkg
 
 ## Purpose & Boundaries
-- **Owns:** Pure POSIX `sh` + `awk` package manager (`bin/unyp`), chroot runner (`bin/unyc`), helper shims (`bin/which`, `bin/ldd`), runtime libraries (`lib/core.sh`, `lib/index.sh`, `lib/install.sh`, `lib/help.sh`), bootstrap installer (`inst`), and minisign public keys (`keys/`).
+- **Owns:** Pure POSIX `sh` + `awk` package manager (`bin/unyp`), chroot runner (`bin/unyc`), helper shims (`bin/which`, `bin/ldd`), runtime libraries (`lib/core.sh`, `lib/repos.sh`, `lib/index.sh`, `lib/install.sh`, `lib/help.sh`), bootstrap installer (`inst`), and minisign public keys (`keys/`).
 - **Does NOT own:** Bootstrap rootfs builds (`unypkg/root`), package recipes/DAG tooling (`unypkg/tree`), vendored source releases (`unypkg/pollen`), or binary fruit releases (`unypkg/fruits`).
 
 ## Engineering Philosophy
