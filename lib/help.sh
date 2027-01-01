@@ -16,6 +16,7 @@ Commands:
   remove, rm [-f] <pkg...>    Remove installed packages
   search, s, se [-a] [query]  Search packages (auto-refreshes index unless --offline)
   info, show <pkg[/ver]>      Show package metadata from fruit index
+  repo {list|add|rm} [...]    Manage configured repositories (/etc/unyp/repos.d/*.conf)
   sync [snapshot]             Materialize generation from /uny/ver/manifest
   rollback, rb [gen]          Switch /uny/nux to a previous generation
   clean [keep]                Prune old generations, superseded versions, and unreferenced packages

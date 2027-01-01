@@ -1159,6 +1159,19 @@ case "${1:-}" in
         shift
         unyp_info "$@"
         ;;
+    repo)
+        shift
+        case "${1:-list}" in
+            list | ls) ;;
+            *)
+                if [ "$(id -u)" -ne 0 ] && [ ! -w "$(uny_repos_dir)" ] && [ ! -w / ]; then
+                    echo "ERROR: 'unyp repo ${1}' requires write access to $(uny_repos_dir) (run with sudo)." >&2
+                    exit 1
+                fi
+                ;;
+        esac
+        uny_repo_cmd "$@"
+        ;;
     rb | rollback)
         _cmd_name="$1"
         uny_require_writable "$_cmd_name"

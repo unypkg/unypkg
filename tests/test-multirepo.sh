@@ -111,10 +111,11 @@ pass "repos.d parsing, trailing slash strip, lexical order, enabled=false skip"
 
 # 4. Authenticated HTTP mock server: 401, 200+ETag -> 304, Range 206 resume, 416 retry
 _srv_dir="${TMPDIR_TEST}/srv"
-mkdir -p "$_srv_dir/fruits/demo"
+mkdir -p "$_srv_dir/fruits/demo" "$_srv_dir/keys"
 printf 'P:demo\nV:1.0-1\nU:fruits/demo/1.0-1.tar.zst\nA:run\n' >"${_srv_dir}/fresh-fruits.idx"
 printf 'mock-sig\n' >"${_srv_dir}/fresh-fruits.idx.sig"
 printf '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ' >"${_srv_dir}/fruits/demo/1.0-1.tar.zst"
+printf 'untrusted comment: mock pubkey\nU0zLydvTvokyElbQpJ/0QjvyyYA0lGyadO4wYjHKq0zBrxvvfwQT71YE\n' >"${_srv_dir}/keys/current.pub"
 
 _port_file="${TMPDIR_TEST}/port"
 python3 - "$_srv_dir" "$_port_file" <<'PYEOF' &
@@ -307,5 +308,36 @@ printf '%s\n' "$_plan" | grep -q "^glibc	2.44-1	run	https://github.com/unypkg/fr
 printf '%s\n' "$_plan" | grep -q "^php	8.6.1-1	run	https://github.com/unypkg/fruits/releases/download/php-8.6.1-1$" || fail "missing public php in cross-repo plan: $_plan"
 printf '%s\n' "$_plan" | grep -q "^unysrv	0.1.0-1	run	file://${_file_repo}/fruits/unysrv/0.1.0-1.tar.zst$" || fail "missing private unysrv in cross-repo plan: $_plan"
 pass "file:// fetch and cross-repo dependency resolution"
+
+# 6. unyp repo add (--token-stdin + TOFU keys/current.pub), list, and rm
+export UNY_REPOS_DIR="${TMPDIR_TEST}/cli-repos.d"
+export UNY_REPO_TOKENS_DIR="${TMPDIR_TEST}/cli-tokens"
+export UNY_REPO_KEYS_DIR="${TMPDIR_TEST}/cli-keys"
+export UNY_REPOS_CACHE_DIR="${TMPDIR_TEST}/cli-cache"
+mkdir -p "$UNY_REPOS_DIR" "$UNY_REPOS_CACHE_DIR/mychan"
+printf 'cached\n' >"${UNY_REPOS_CACHE_DIR}/mychan/fresh-fruits.idx"
+
+printf 'secret-token-123\n' | uny_repo_cmd add mychan "$_base" --token-stdin --priority 40 >/dev/null || fail "unyp repo add failed"
+[ -f "${UNY_REPOS_DIR}/40-mychan.conf" ] || fail "missing 40-mychan.conf"
+[ -f "${UNY_REPO_TOKENS_DIR}/mychan.token" ] || fail "missing mychan.token"
+_tmode="$(stat -c '%a' "${UNY_REPO_TOKENS_DIR}/mychan.token" 2>/dev/null || stat -f '%Lp' "${UNY_REPO_TOKENS_DIR}/mychan.token")"
+case "$_tmode" in
+    600 | 0600) ;;
+    *) fail "expected 0600 token file, got $_tmode" ;;
+esac
+cmp -s "${UNY_REPO_KEYS_DIR}/mychan.pub" "${_srv_dir}/keys/current.pub" || fail "TOFU pubkey mismatch"
+
+_list_out="$(uny_repo_cmd list)"
+printf '%s\n' "$_list_out" | grep -q "^mychan  *true  *token  *${_base}$" || fail "unexpected repo list output: $_list_out"
+case "$_list_out" in
+    *"secret-token-123"*) fail "token leaked in unyp repo list" ;;
+esac
+
+uny_repo_cmd rm mychan >/dev/null || fail "unyp repo rm failed"
+[ ! -e "${UNY_REPOS_DIR}/40-mychan.conf" ] || fail "conf still exists after rm"
+[ ! -e "${UNY_REPOS_CACHE_DIR}/mychan" ] || fail "cache still exists after rm"
+[ -f "${UNY_REPO_KEYS_DIR}/mychan.pub" ] || fail "key removed without --purge"
+[ -f "${UNY_REPO_TOKENS_DIR}/mychan.token" ] || fail "token removed without --purge"
+pass "unyp repo add (--token-stdin + TOFU), list (no token leak), and rm"
 
 printf 'ALL MULTI-REPO TESTS PASSED\n'
