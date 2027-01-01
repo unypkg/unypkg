@@ -837,8 +837,9 @@ fetch_cached_fruit() {
         return 0
     fi
 
-    # If download_url already points directly at the archive file (private channel), use it as-is.
+    # If download_url already points directly at an archive file (private channel), use it as-is.
     case "$download_url" in
+        *.tar.zst | *.tar.xz | *.tar.gz) _fc_url="$download_url" ;;
         *"/${asset_name}") _fc_url="$download_url" ;;
         *) _fc_url="${download_url}/${asset_name}" ;;
     esac
