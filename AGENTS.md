@@ -27,4 +27,4 @@ CI (`.github/workflows/validate.yml`) also runs a privileged `alpine:3.21` BusyB
 
 ## Documentation & Context Maintenance
 - Always read [docs/INDEX.md](docs/INDEX.md) first when touching a subsystem, then load only the specific `docs/*.md` file you need.
-- Whenever architecture, CLI commands/flags, UX rendering, or invariants change, **update `AGENTS.md`, the relevant `docs/*.md`, and `docs/INDEX.md` in the same commit**.
+- Whenever architecture, CLI commands/flags, UX rendering, or invariants change, **propose updates to `AGENTS.md`, the relevant `docs/*.md`, and `docs/INDEX.md` in your final message** (do not auto-update them unless explicitly asked).
