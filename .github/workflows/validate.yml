@@ -333,12 +333,7 @@ jobs:
                     printf "P:privapp\nV:0.1.0-1\nU:fruits/privapp/0.1.0-1.tar.zst\nA:run\nH:run=%s\n" "$_ph" >/tmp/filerepotest/repo/fresh-fruits.idx
                     rsign generate -p /tmp/filerepotest/priv.pub -s /tmp/filerepotest/priv.key --unencrypted
                     rsign sign /tmp/filerepotest/repo/fresh-fruits.idx -s /tmp/filerepotest/priv.key -x /tmp/filerepotest/repo/fresh-fruits.idx.sig -t "channel=unynux ts=6000"
-                    cat >/etc/unyp/repos.d/50-priv.conf <<EOF
-name=priv
-url=file:///tmp/filerepotest/repo
-pubkey=/tmp/filerepotest/priv.pub
-enabled=true
-EOF
+                    printf "name=priv\nurl=file:///tmp/filerepotest/repo\npubkey=/tmp/filerepotest/priv.pub\nenabled=true\n" >/etc/unyp/repos.d/50-priv.conf
                     unyp update
                     unyp si privapp
                     grep -q "^post-install:/uny/pkg/privapp/0.1.0-1:/uny/ver/" /tmp/filerepotest/hook.log
