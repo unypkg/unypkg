@@ -83,6 +83,7 @@ jobs:
 
                     export UNY_KEYS_DIR=/tmp/sigtest/keys
                     export UNY_INDEX_BASE_URL=http://127.0.0.1:18089
+                    export UNY_HTTP_NO_ETAG=1
                     rm -f /uny/ver/fresh-fruits.idx.ts
 
                     # 1. Valid signature with current.pub
@@ -115,6 +116,7 @@ jobs:
                     # 6. Wrong channel rejection
                     rsign sign /tmp/sigtest/srv/fresh-fruits.idx -s /tmp/sigtest/cur.key -x /tmp/sigtest/srv/fresh-fruits.idx.minisig -t "channel=nightly ts=3000"
                     if unyp update 2>/dev/null; then echo "ERROR: wrong channel accepted" >&2; exit 1; fi
+                    unset UNY_HTTP_NO_ETAG
 
                     # M4.5.4: Split-aware offline resolution, overlay, and gc tests under BusyBox ash
                     rm -rf /tmp/splittest /uny/pkg/gcc /uny/pkg/c-app /uny/pkg/cpp-app /uny/cache/pkg/* /uny/ver/fresh-fruits.idx.ts
